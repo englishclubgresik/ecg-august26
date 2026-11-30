@@ -5139,18 +5139,88 @@ function MainApp() {
     filename: string;
     pdfBlob: Blob | null;
     generating: boolean;
-  }>({ open: false, previewPages: [], filename: '', pdfBlob: null, generating: false });
+    imageOnly: boolean;       // true = target ini diekspor sebagai PNG saja (tanpa PDF/jsPDF)
+    shareText: string;        // caption/teks yang dikirim saat Share (WhatsApp, dll)
+  }>({ open: false, previewPages: [], filename: '', pdfBlob: null, generating: false, imageOnly: false, shareText: '' });
 
   const closePdfPreview = () => {
-    setPdfPreviewState({ open: false, previewPages: [], filename: '', pdfBlob: null, generating: false });
+    setPdfPreviewState({ open: false, previewPages: [], filename: '', pdfBlob: null, generating: false, imageOnly: false, shareText: '' });
+  };
+
+  // Ubah data-URL (hasil capture yang sudah ada di preview) jadi File,
+  // supaya share TIDAK perlu html2canvas ulang — cukup pakai gambar yang
+  // sudah ditampilkan di preview, jadi apa yang dibagikan = apa yang dilihat.
+  const _dataUrlToFile = async (dataUrl: string, filename: string): Promise<File> => {
+    const res = await fetch(dataUrl);
+    const blob = await res.blob();
+    return new File([blob], filename, { type: blob.type || 'image/png' });
+  };
+
+  // ── Share langsung dari preview (sama seperti slip payment: preview dulu,
+  //    baru bisa share via WhatsApp dkk lewat share-sheet bawaan HP) ──────
+  const shareFromPdfPreview = async () => {
+    const { previewPages, filename, shareText } = pdfPreviewState;
+    if (previewPages.length === 0) return;
+    try {
+      const files = await Promise.all(
+        previewPages.map((pageUrl, i) =>
+          _dataUrlToFile(pageUrl, previewPages.length > 1 ? `${filename}-hal${i + 1}.png` : `${filename}.png`)
+        )
+      );
+      if (navigator.canShare && navigator.canShare({ files })) {
+        await navigator.share({ title: filename, text: shareText || filename, files });
+        showToast('Shared successfully!');
+        return;
+      }
+      // Fallback: browser tidak dukung share file → unduh saja semua halaman
+      files.forEach((file, i) => {
+        const url = URL.createObjectURL(file);
+        setTimeout(() => {
+          const a = document.createElement('a');
+          a.href = url; a.download = file.name;
+          document.body.appendChild(a); a.click(); document.body.removeChild(a);
+          setTimeout(() => URL.revokeObjectURL(url), 3000);
+        }, i * 400);
+      });
+      showToast('Share file tidak didukung browser ini — gambar diunduh sebagai gantinya.', 'warning');
+    } catch (err) {
+      // Dibatalkan pengguna atau gagal diam-diam (sama seperti handleShareImage)
+      console.error('[shareFromPdfPreview]', err);
+    }
+  };
+
+  // Unduh satu halaman PNG, dengan jeda kecil antar-file agar browser mobile
+  // tidak memblokir multi-download beruntun.
+  const _downloadSinglePng = (dataUrl: string, filename: string) => {
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `${filename}.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
   };
 
   const downloadPdfFromPreview = () => {
-    if (!pdfPreviewState.pdfBlob || !pdfPreviewState.filename) return;
-    const url = URL.createObjectURL(pdfPreviewState.pdfBlob);
+    const { pdfBlob, previewPages, filename, imageOnly } = pdfPreviewState;
+    if (!filename) return;
+
+    // ── Mode PNG (journal/report, dll — tanpa PDF) ──────────────────────
+    if (imageOnly) {
+      if (previewPages.length === 0) return;
+      previewPages.forEach((pageUrl, i) => {
+        const pageName = previewPages.length > 1 ? `${filename}-hal${i + 1}` : filename;
+        setTimeout(() => _downloadSinglePng(pageUrl, pageName), i * 400);
+      });
+      showToast(previewPages.length > 1 ? 'PNG Downloaded! (multi-halaman)' : 'PNG Downloaded!');
+      return;
+    }
+
+    // ── Mode PDF (payment slip, payroll, dll — tetap seperti semula) ────
+    if (!pdfBlob) return;
+    const url = URL.createObjectURL(pdfBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${pdfPreviewState.filename}.pdf`;
+    a.download = `${filename}.pdf`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -5164,7 +5234,9 @@ function MainApp() {
   // - Android Chrome: sering gagal render PDF di iframe dalam PWA/tab
   const PdfPreviewModal = () => {
     if (!pdfPreviewState.open) return null;
-    const { previewPages, filename, pdfBlob, generating } = pdfPreviewState;
+    const { previewPages, filename, pdfBlob, generating, imageOnly } = pdfPreviewState;
+    const hasDownloadable = imageOnly ? previewPages.length > 0 : !!pdfBlob;
+    const downloadLabel = imageOnly ? 'Download PNG' : 'Download PDF';
     return ReactDOM.createPortal(
       <div style={{
         position: 'fixed', inset: 0, zIndex: 99999,
@@ -5179,11 +5251,26 @@ function MainApp() {
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <FileText size={16} color="#00D4FF" />
-            <span style={{ color: '#F3F4F6', fontWeight: 700, fontSize: 14 }}>Preview PDF</span>
-            <span style={{ color: '#6B7280', fontSize: 11, marginLeft: 2 }}>{filename}.pdf</span>
+            <span style={{ color: '#F3F4F6', fontWeight: 700, fontSize: 14 }}>{imageOnly ? 'Preview' : 'Preview PDF'}</span>
+            <span style={{ color: '#6B7280', fontSize: 11, marginLeft: 2 }}>{filename}{imageOnly ? '.png' : '.pdf'}</span>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
-            {pdfBlob && (
+            {previewPages.length > 0 && !generating && (
+              <button
+                onClick={shareFromPdfPreview}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 6,
+                  background: '#1e293b', color: '#F3F4F6',
+                  border: '1px solid #334155', borderRadius: 8,
+                  padding: '8px 14px', fontWeight: 700, fontSize: 13,
+                  cursor: 'pointer', whiteSpace: 'nowrap',
+                }}
+                title="Share (WhatsApp, dll)"
+              >
+                <Share2 size={14} /> Share
+              </button>
+            )}
+            {hasDownloadable && (
               <button
                 onClick={downloadPdfFromPreview}
                 style={{
@@ -5194,7 +5281,7 @@ function MainApp() {
                   cursor: 'pointer', whiteSpace: 'nowrap',
                 }}
               >
-                <Download size={14} /> Download PDF
+                <Download size={14} /> {downloadLabel}
               </button>
             )}
             <button
@@ -5255,8 +5342,9 @@ function MainApp() {
         }}>
           <p style={{ color: '#6B7280', fontSize: 11, margin: 0 }}>
             Periksa preview di atas, lalu tap{' '}
-            <strong style={{ color: '#00D4FF' }}>Download PDF</strong>{' '}
-            untuk menyimpan ke perangkat Anda.
+            <strong style={{ color: '#00D4FF' }}>{downloadLabel}</strong>{' '}
+            untuk menyimpan, atau <strong style={{ color: '#F3F4F6' }}>Share</strong> untuk kirim langsung via WhatsApp dll.
+            {imageOnly && previewPages.length > 1 ? ' Setiap halaman akan terunduh/terkirim sebagai file PNG terpisah.' : ''}
           </p>
         </div>
         <style>{`@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}`}</style>
@@ -5280,9 +5368,18 @@ function MainApp() {
   //   • Preview menggunakan <img> PNG per halaman (bukan iframe PDF).
   //   • Tambah delay 500ms agar layout benar-benar selesai di mobile.
   //   • scale diturunkan ke 1.5 untuk hemat memori di mobile (cegah OOM crash).
-  const generatePDFMobile = async (elementId: string, filename: string) => {
+  // Target yang kontennya bisa panjang (banyak entri/baris) dan terbukti
+  // hasil blank di mobile saat dirender jadi satu canvas lalu dipotong untuk
+  // PDF (lihat catatan debugging). Untuk target ini kita LEWATI jsPDF sama
+  // sekali dan ekspor langsung sebagai PNG per halaman, sama seperti alur
+  // slip payment (billing-invoice-print) yang sudah terbukti stabil.
+  const PNG_ONLY_TARGETS = ['journal-print', 'report-print', 'tutor-report-print'];
+
+  const generatePDFMobile = async (elementId: string, filename: string, shareText?: string) => {
+    const imageOnlyMode = PNG_ONLY_TARGETS.includes(elementId);
+
     // Tampilkan modal preview lebih awal dengan status generating
-    setPdfPreviewState({ open: true, previewPages: [], filename, pdfBlob: null, generating: true });
+    setPdfPreviewState({ open: true, previewPages: [], filename, pdfBlob: null, generating: true, imageOnly: imageOnlyMode, shareText: shareText || filename });
 
     const TEMP_STYLE_ID = '__ecg_pdf_temp_style__';
     let offscreenContainer: HTMLElement | null = null;
@@ -5296,8 +5393,8 @@ function MainApp() {
         await new Promise<void>((res, rej) => { s.onload = () => res(); s.onerror = () => rej(new Error('Gagal load html2canvas. Periksa koneksi internet.')); });
       }
 
-      // ── 2. Load jsPDF ────────────────────────────────────────────────
-      if (!window.jspdf?.jsPDF) {
+      // ── 2. Load jsPDF (dilewati untuk target PNG-only, tidak perlu) ───
+      if (!imageOnlyMode && !window.jspdf?.jsPDF) {
         const s2 = document.createElement('script');
         s2.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
         document.head.appendChild(s2);
@@ -5389,7 +5486,24 @@ function MainApp() {
       // ── 8. Render canvas ─────────────────────────────────────────────
       // scale:1.5 (bukan 2) untuk hemat RAM di mobile — cegah OOM crash di iOS
       const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-      const scale = isMobile ? 1.5 : 2;
+      let scale = isMobile ? 1.5 : 2;
+
+      // FIX KONTEN PANJANG (journal/report bisa berisi banyak entri):
+      // Safari iOS & Chrome Android membatasi ukuran canvas (total area dan/atau
+      // sisi terpanjang). Kalau lolos batas itu, browser TIDAK melempar error —
+      // ia diam-diam mengembalikan canvas kosong/putih. Inilah penyebab utama
+      // preview "blank" khusus untuk journal/report (kontennya panjang), sementara
+      // slip payment (pendek, 1 kartu) selalu aman. Untuk mencegahnya, scale
+      // diturunkan otomatis bila tinggi hasil capture akan melebihi batas aman.
+      const MAX_CANVAS_DIM = isMobile ? 3800 : 6000;   // sisi terpanjang (px), dengan margin aman
+      const MAX_CANVAS_AREA = isMobile ? 11_000_000 : 20_000_000; // total piksel, dengan margin aman
+      const projectedH = elH * scale;
+      const projectedW = 794 * scale;
+      if (projectedH > MAX_CANVAS_DIM || projectedW * projectedH > MAX_CANVAS_AREA) {
+        const scaleByDim = MAX_CANVAS_DIM / elH;
+        const scaleByArea = Math.sqrt(MAX_CANVAS_AREA / (794 * elH));
+        scale = Math.max(0.6, Math.min(scale, scaleByDim, scaleByArea)); // jangan sampai terlalu kecil/tidak terbaca
+      }
 
       const canvas = await (window.html2canvas as any)(clone, {
         scale,
@@ -5403,22 +5517,14 @@ function MainApp() {
         imageTimeout: 15000,
       });
 
-      // ── 9. Build PDF multi-halaman A4 ────────────────────────────────
-      const { jsPDF } = window.jspdf!;
-      const pdf = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
-      const pageW = pdf.internal.pageSize.getWidth();   // 595.28 pt
-      const pageH = pdf.internal.pageSize.getHeight();  // 841.89 pt
-
-      const imgW = pageW;
-      const imgH = (canvas.height / canvas.width) * imgW;
-
-      // Potong canvas per halaman untuk preview PNG
-      const totalPages = Math.ceil(imgH / pageH);
+      // ── 9. Potong canvas jadi halaman-halaman (A4) ───────────────────
+      // Dipakai untuk preview di kedua mode, dan untuk mode PNG-only ini
+      // JUGA jadi hasil akhir (tidak dibungkus ke PDF sama sekali).
+      const A4_RATIO = 841.89 / 595.28; // tinggi/lebar A4 di pt, dipakai hanya untuk menentukan tinggi per "halaman"
+      const pageHeightPx = Math.round(canvas.width * A4_RATIO);
+      const totalPages = Math.max(1, Math.ceil(canvas.height / pageHeightPx));
       const previewPages: string[] = [];
-
-      // Rasio px-canvas per pt-pdf
-      const pxPerPt = canvas.width / pageW;
-      const pageHeightPx = Math.round(pageH * pxPerPt);
+      const pngPagesForPdf: { dataUrl: string; srcH: number }[] = [];
 
       for (let p = 0; p < totalPages; p++) {
         const srcY = p * pageHeightPx;
@@ -5435,24 +5541,39 @@ function MainApp() {
           ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
           ctx.drawImage(canvas, 0, srcY, canvas.width, srcH, 0, 0, canvas.width, srcH);
         }
-        previewPages.push(pageCanvas.toDataURL('image/jpeg', 0.85));
+        // Preview selalu PNG (lebih tajam untuk teks dibanding JPEG)
+        previewPages.push(pageCanvas.toDataURL('image/png'));
+        if (!imageOnlyMode) pngPagesForPdf.push({ dataUrl: pageCanvas.toDataURL('image/png'), srcH });
+      }
 
-        // Tambahkan ke PDF
-        const pageImgData = pageCanvas.toDataURL('image/png');
+      // ── 10. Mode PNG-only: SELESAI di sini, tidak ada jsPDF sama sekali ──
+      if (imageOnlyMode) {
+        setPdfPreviewState({ open: true, previewPages, filename, pdfBlob: null, generating: false, imageOnly: true, shareText: shareText || filename });
+        return;
+      }
+
+      // ── 11. Mode PDF (target lain: payment slip, payroll, dll) ───────
+      const { jsPDF } = window.jspdf!;
+      const pdf = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+      const pageW = pdf.internal.pageSize.getWidth();   // 595.28 pt
+      const imgW = pageW;
+
+      pngPagesForPdf.forEach(({ dataUrl, srcH }, p) => {
         const sliceH = (srcH / canvas.width) * imgW;
         if (p > 0) pdf.addPage();
-        pdf.addImage(pageImgData, 'PNG', 0, 0, imgW, sliceH);
-      }
+        pdf.addImage(dataUrl, 'PNG', 0, 0, imgW, sliceH);
+      });
 
       const pdfBlob = pdf.output('blob');
 
-      // ── 10. Update preview modal dengan hasil ─────────────────────────
-      setPdfPreviewState({ open: true, previewPages, filename, pdfBlob, generating: false });
+      // ── 12. Update preview modal dengan hasil ─────────────────────────
+      setPdfPreviewState({ open: true, previewPages, filename, pdfBlob, generating: false, imageOnly: false, shareText: shareText || filename });
 
     } catch (err: any) {
       console.error('[generatePDFMobile]', err);
       closePdfPreview();
-      showToast('Gagal generate PDF: ' + (err?.message || 'unknown error'), 'error');
+      const label = imageOnlyMode ? 'gambar' : 'PDF';
+      showToast(`Gagal generate ${label}: ` + (err?.message || 'unknown error'), 'error');
     } finally {
       if (offscreenContainer?.parentNode) offscreenContainer.parentNode.removeChild(offscreenContainer);
       document.getElementById(TEMP_STYLE_ID)?.remove();
@@ -10637,12 +10758,12 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
               {assessments.length === 0 && (
                 <span className="text-xs text-amber-400 italic flex items-center gap-1.5">
                   <AlertCircle size={14} />
-                  No assessment data — Report PDF disabled
+                  No assessment data — Report {isMobileUA() ? 'PNG' : 'PDF'} disabled
                 </span>
               )}
               {assessments.length > 0 && (
                 <Button onClick={handleDownloadPDF} icon={Printer}>
-                  Download Report PDF
+                  Download Report {isMobileUA() ? 'PNG' : 'PDF'}
                 </Button>
               )}
               {journalPrintRows.rows.length > 0 && (
@@ -10652,7 +10773,7 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
                   variant="secondary"
                   className="bg-purple-600/20 border-purple-500/40 text-purple-300 hover:bg-purple-600/30"
                 >
-                  Download Journal PDF
+                  Download Journal {isMobileUA() ? 'PNG' : 'PDF'}
                 </Button>
               )}
             </div>
@@ -11249,6 +11370,9 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
        setTimeout(() => { document.title = originalTitle; }, 1000);
     };
 
+    // Dipakai untuk label tombol: mobile = PNG, desktop = PDF (lihat handlePrintTutorReport)
+    const isMobileUAtutorRender = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+
     return (
       <div className="w-full animation-fade-in relative text-black bg-white rounded-xl shadow-2xl p-8 print:p-0 print:shadow-none print:bg-transparent print:w-full" id="tutor-report-print">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center print-hidden mb-6 bg-[#0B0F19] p-4 rounded-lg text-white gap-4">
@@ -11272,7 +11396,7 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
               ({startDate} → {endDate})
             </span>
           </div>
-          <Button onClick={handlePrintTutorReport} icon={Printer}>Print / Export PDF</Button>
+          <Button onClick={handlePrintTutorReport} icon={Printer}>Print / Export {isMobileUAtutorRender ? 'PNG' : 'PDF'}</Button>
         </div>
 
         <table className="w-full relative z-10 text-gray-900 print-table">
@@ -14297,13 +14421,26 @@ function StudentReadOnlyJournalsModule({ db, user, language = 'en', downloadPNG,
     }, 1500);
   };
 
+  // Diarahkan lewat generatePDFMobile (bukan downloadPNG langsung) supaya
+  // selalu tampil preview dulu sebelum file benar-benar diunduh — sama
+  // seperti tombol "Cetak PNG/PDF" di atas.
   const handleDownloadJournalPNG = () => {
-    if (downloadPNG) downloadPNG('journal-print', journalFilename);
+    if (generatePDFMobile) generatePDFMobile('journal-print', journalFilename);
+    else if (downloadPNG) downloadPNG('journal-print', journalFilename);
   };
 
+  // Diarahkan lewat generatePDFMobile juga (bukan handleShareImage langsung)
+  // supaya tampil preview dulu, baru ada tombol Share (WhatsApp, dll) di
+  // dalam modal — konsisten dengan tombol Cetak PNG/PDF di atas, dan
+  // menghindari bug blank pada konten jurnal yang panjang di mobile.
   const handleShareJournal = () => {
-    if (handleShareImage) handleShareImage('journal-print', journalFilename, `Learning Journal – ${student?.name || user.name}`);
+    const shareText = `Learning Journal – ${student?.name || user.name}`;
+    if (generatePDFMobile) generatePDFMobile('journal-print', journalFilename, shareText);
+    else if (handleShareImage) handleShareImage('journal-print', journalFilename, shareText);
   };
+
+  // Dipakai untuk label tombol: mobile = PNG, desktop = PDF (lihat handlePrintJournal)
+  const isMobileUARenderJournal = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
 
   // Period label for the print layout
   const periodLabel = filterMonth === 'All'
@@ -14326,7 +14463,7 @@ function StudentReadOnlyJournalsModule({ db, user, language = 'en', downloadPNG,
           <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF]" value={filterYear} onChange={e => setFilterYear(Number(e.target.value))} />
           {myJournals.length > 0 && (
             <div className="flex gap-2 w-full sm:w-auto mt-2 sm:mt-0">
-              <Button onClick={handlePrintJournal} icon={Printer} className="flex-1 sm:flex-none">{language === 'id' ? 'Cetak PDF' : 'Print PDF'}</Button>
+              <Button onClick={handlePrintJournal} icon={Printer} className="flex-1 sm:flex-none">{isMobileUARenderJournal ? (language === 'id' ? 'Cetak PNG' : 'Print PNG') : (language === 'id' ? 'Cetak PDF' : 'Print PDF')}</Button>
               <Button onClick={handleDownloadJournalPNG} variant="secondary" icon={Download} title={language === 'id' ? 'Unduh Gambar' : 'Download Image'} className="px-3" />
               <Button onClick={handleShareJournal} variant="secondary" icon={Share2} title={language === 'id' ? 'Bagikan' : 'Share'} className="px-3" />
             </div>
@@ -14845,6 +14982,9 @@ function StudentReadOnlyReportModule({ db, user, downloadPNG, handleShareImage, 
     setTimeout(() => { document.title = originalTitle; }, 1000);
   };
 
+  // Dipakai untuk label tombol: mobile = PNG, desktop = PDF (lihat handlePrintStudentReport)
+  const isMobileUARenderReport = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center bg-[#0A0E17] p-4 rounded-xl border border-gray-800 shadow-sm gap-4 print-hidden">
@@ -14858,9 +14998,9 @@ function StudentReadOnlyReportModule({ db, user, downloadPNG, handleShareImage, 
           </select>
           <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF]" value={reportYear} onChange={e => setReportYear(Number(e.target.value))} />
           <div className="flex gap-2 w-full sm:w-auto mt-2 sm:mt-0">
-             <Button onClick={handlePrintStudentReport} icon={Printer} className="flex-1 sm:flex-none">{language === 'id' ? 'Cetak PDF' : 'Print PDF'}</Button>
-             <Button onClick={() => downloadPNG('report-print', `${(student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_')}_report`)} variant="secondary" icon={Download} title="Download Image" className="px-3" />
-             <Button onClick={() => handleShareImage('report-print', `${(student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_')}_report`, `Academic Report for ${student?.name || 'student'}`)} variant="secondary" icon={Share2} title="Share" className="px-3" />
+             <Button onClick={handlePrintStudentReport} icon={Printer} className="flex-1 sm:flex-none">{isMobileUARenderReport ? (language === 'id' ? 'Cetak PNG' : 'Print PNG') : (language === 'id' ? 'Cetak PDF' : 'Print PDF')}</Button>
+             <Button onClick={() => (generatePDFMobile ? generatePDFMobile : downloadPNG)('report-print', `${(student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_')}_report`)} variant="secondary" icon={Download} title="Download Image" className="px-3" />
+             <Button onClick={() => (generatePDFMobile ? generatePDFMobile : handleShareImage)('report-print', `${(student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_')}_report`, `Academic Report for ${student?.name || 'student'}`)} variant="secondary" icon={Share2} title="Share" className="px-3" />
           </div>
         </div>
       </div>
