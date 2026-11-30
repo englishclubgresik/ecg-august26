@@ -35,6 +35,7 @@ async function fetchGas(
 declare global {
   interface Window {
     html2canvas?: (element: HTMLElement, options?: any) => Promise<HTMLCanvasElement>;
+    jspdf?: { jsPDF: any };
     XLSX?: any;
     ExcelJS?: any;
   }
@@ -578,19 +579,30 @@ const getLeaderboardBadge = (idx) => {
 // --- NEW HELPER: SORT STUDENTS LOGICALLY ---
 const sortStudentsLogically = (students) => {
   return [...students].sort((a, b) => {
-    // 1. Sort by Level (Lowest first based on LEVELS array)
-    const levelA = LEVELS.indexOf(a.level);
-    const levelB = LEVELS.indexOf(b.level);
-    const validLevelA = levelA !== -1 ? levelA : 999;
-    const validLevelB = levelB !== -1 ? levelB : 999;
-    if (validLevelA !== validLevelB) return validLevelA - validLevelB;
-    
-    // 2. Sort by Class (Lowest first based on CLASS_MAPPING array)
-    const classA = CLASS_MAPPING[a.level]?.indexOf(a.class) ?? 999;
-    const classB = CLASS_MAPPING[b.level]?.indexOf(b.class) ?? 999;
-    if (classA !== classB) return classA - classB;
+    // 1. Sort by Session (order based on SESSIONS array)
+    const sessionA = SESSIONS.indexOf(getStudentSession(a));
+    const sessionB = SESSIONS.indexOf(getStudentSession(b));
+    const validSessionA = sessionA !== -1 ? sessionA : 999;
+    const validSessionB = sessionB !== -1 ? sessionB : 999;
+    if (validSessionA !== validSessionB) return validSessionA - validSessionB;
 
-    // 3. Sort by Alphabet (A-Z)
+    // 2. Sort by Class — use CLASS_MAPPING index if available, else alphabetically
+    const classIdxA = CLASS_MAPPING[a.level]?.indexOf(a.class) ?? -1;
+    const classIdxB = CLASS_MAPPING[b.level]?.indexOf(b.class) ?? -1;
+    if (classIdxA !== -1 && classIdxB !== -1) {
+      // Both are standard classes — use mapping order
+      if (classIdxA !== classIdxB) return classIdxA - classIdxB;
+    } else if (classIdxA !== -1) {
+      return -1; // standard class before non-standard
+    } else if (classIdxB !== -1) {
+      return 1;  // non-standard class after standard
+    } else {
+      // Both are non-standard (renamed) classes — sort alphabetically
+      const classCompare = String(a.class || '').localeCompare(String(b.class || ''));
+      if (classCompare !== 0) return classCompare;
+    }
+
+    // 3. Sort by Name A-Z
     return String(a.name || '').localeCompare(String(b.name || ''));
   });
 };
@@ -5116,6 +5128,107 @@ function MainApp() {
     }
   };
 
+  // ── generatePDFMobile: fallback PDF download untuk mobile ──────────────────
+  // window.print() tidak reliable di browser mobile (iOS Safari, Android Chrome).
+  // Fungsi ini menggunakan html2canvas + jsPDF sebagai pengganti.
+  // Mendukung multi-halaman A4 secara otomatis.
+  //
+  // FIX #1: Tambah requestAnimationFrame + 100ms delay setelah append ke DOM
+  //         agar browser sempat melakukan layout dan scrollHeight terukur akurat.
+  // FIX #3: Clone ditempatkan di wrapper 794px lebar (A4 portrait px equivalent)
+  //         sehingga font & spacing sudah proporsional meski tidak di-@media print.
+  const generatePDFMobile = async (elementId: string, filename: string) => {
+    showToast('Generating PDF, mohon tunggu…', 'success');
+    try {
+      // Load html2canvas jika belum ada
+      if (!window.html2canvas) {
+        const s = document.createElement('script');
+        s.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';
+        document.body.appendChild(s);
+        await new Promise<void>((res, rej) => { s.onload = () => res(); s.onerror = () => rej(new Error('Failed to load html2canvas')); });
+      }
+      // Load jsPDF jika belum ada
+      if (!window.jspdf?.jsPDF) {
+        const s2 = document.createElement('script');
+        s2.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+        document.body.appendChild(s2);
+        await new Promise<void>((res, rej) => { s2.onload = () => res(); s2.onerror = () => rej(new Error('Failed to load jsPDF')); });
+      }
+
+      const element = document.getElementById(elementId);
+      if (!element) throw new Error('Element not found: ' + elementId);
+
+      // Clone elemen ke container bersih — aman untuk elemen tersembunyi (journal-print)
+      const clone = element.cloneNode(true) as HTMLElement;
+      clone.style.cssText = [
+        'display:block', 'visibility:visible', 'position:static',
+        'height:auto', 'overflow:visible', 'background:white',
+        'color:#111827', 'font-family:sans-serif',
+        // Kompensasi print-CSS yang tidak aktif di luar @media print:
+        // paksa font & spacing compact agar hasil PDF mirip versi cetak
+        'font-size:10px', 'line-height:1.4',
+      ].join(';');
+
+      const wrapper = document.createElement('div');
+      // FIX #3: Lebar 794px = lebar A4 portrait @ 96dpi (pt→px 1:1.333)
+      // Ini membuat html2canvas merender dengan proporsi yang benar
+      wrapper.style.cssText = [
+        'position:absolute', 'top:0', 'left:-9999px',
+        'width:794px', 'background:white',
+        'z-index:-1', 'overflow:visible', 'pointer-events:none',
+      ].join(';');
+      wrapper.appendChild(clone);
+      document.body.appendChild(wrapper);
+
+      try {
+        // FIX #1: Tunggu browser selesai layout agar scrollHeight akurat
+        await new Promise<void>(res => requestAnimationFrame(() => setTimeout(res, 120)));
+
+        // Ambil dimensi dari clone setelah layout selesai
+        const elW = clone.scrollWidth || clone.offsetWidth || 794;
+        const elH = clone.scrollHeight || clone.offsetHeight || 1123;
+
+        const canvas = await window.html2canvas!(clone, {
+          scale: 2,
+          backgroundColor: '#ffffff',
+          useCORS: true,
+          allowTaint: true,
+          scrollX: 0, scrollY: 0,
+          width: elW, height: elH,
+          windowWidth: elW,
+        });
+
+        const { jsPDF } = window.jspdf!;
+        const pdf = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+        const pageW = pdf.internal.pageSize.getWidth();
+        const pageH = pdf.internal.pageSize.getHeight();
+        const imgData = canvas.toDataURL('image/png');
+        const imgW = pageW;
+        const imgH = (canvas.height / canvas.width) * imgW;
+
+        // Multi-halaman: geser gambar ke atas setiap halaman
+        let heightLeft = imgH;
+        let yPos = 0;
+        let isFirst = true;
+        while (heightLeft > 0) {
+          if (!isFirst) pdf.addPage();
+          pdf.addImage(imgData, 'PNG', 0, yPos, imgW, imgH);
+          yPos -= pageH;
+          heightLeft -= pageH;
+          isFirst = false;
+        }
+
+        pdf.save(`${filename}.pdf`);
+        showToast('PDF Downloaded!');
+      } finally {
+        document.body.removeChild(wrapper);
+      }
+    } catch (err: any) {
+      console.error('[generatePDFMobile]', err);
+      showToast('Gagal generate PDF: ' + (err?.message || 'unknown error'), 'error');
+    }
+  };
+
   const handleShareImage = async (elementId, filename, text) => {
     showToast('Preparing image for sharing...', 'success');
     try {
@@ -5446,7 +5559,7 @@ function MainApp() {
       case 'journals':
         return <JournalsModule db={db} setDb={setDb} user={currentUser} showToast={showToast} generateId={generateId} softDelete={softDelete} />;
       case 'my_journals': // STUDENT: Read Only Journal
-        return <StudentReadOnlyJournalsModule db={db} user={currentUser} language={language} downloadPNG={downloadPNG} handleShareImage={handleShareImage} />;
+        return <StudentReadOnlyJournalsModule db={db} user={currentUser} language={language} downloadPNG={downloadPNG} handleShareImage={handleShareImage} generatePDFMobile={generatePDFMobile} />;
       case 'assessments':
         return <AssessmentsModule db={db} setDb={setDb} generateId={generateId} showToast={showToast} user={currentUser} />;
       case 'my_assessments': // STUDENT: Read Only Assessment
@@ -5460,7 +5573,7 @@ function MainApp() {
       case 'my_quests': // STUDENT: Gamification Quests
         return <StudentQuestsModule db={db} user={currentUser} language={language} setActiveTab={setActiveTab} downloadPNG={downloadPNG} handleShareImage={handleShareImage} />;
       case 'my_report': // STUDENT: Academic Report
-        return <StudentReadOnlyReportModule db={db} user={currentUser} downloadPNG={downloadPNG} handleShareImage={handleShareImage} language={language} />;
+        return <StudentReadOnlyReportModule db={db} user={currentUser} downloadPNG={downloadPNG} handleShareImage={handleShareImage} language={language} generatePDFMobile={generatePDFMobile} />;
       case 'payments':
         return (
           <PaymentsModule
@@ -5474,12 +5587,13 @@ function MainApp() {
             softDelete={softDelete}
             language={language}
             isDbDirty={isDbDirty}
+            generatePDFMobile={generatePDFMobile}
         />
       );
       case 'billing_recap':
         return <BillingRecapModule db={db} setDb={setDb} showToast={showToast} language={language} downloadPNG={downloadPNG} handleShareImage={handleShareImage} />;
       case 'my_payments': // STUDENT: Read Only Payments
-        return <StudentReadOnlyPaymentModule db={db} user={currentUser} downloadPNG={downloadPNG} handleShareImage={handleShareImage} language={language} showToast={showToast} />;
+        return <StudentReadOnlyPaymentModule db={db} user={currentUser} downloadPNG={downloadPNG} handleShareImage={handleShareImage} language={language} showToast={showToast} generatePDFMobile={generatePDFMobile} />;
       case 'payroll':
         return (
           <PayrollModule
@@ -5492,6 +5606,7 @@ function MainApp() {
             downloadPNG={downloadPNG}
             softDelete={softDelete}
             requestConfirm={requestConfirm}
+            generatePDFMobile={generatePDFMobile}
           />
         );
       case 'calendar':
@@ -5499,7 +5614,7 @@ function MainApp() {
       case 'announcements':
         return <AnnouncementsModule db={db} setDb={setDb} generateId={generateId} user={currentUser} showToast={showToast} softDelete={softDelete} setActiveTab={setActiveTab} />;
       case 'history':
-        return <HistoryReportsModule db={db} setDb={setDb} showToast={showToast} handlePrint={() => window.print()} user={currentUser} handleShareImage={handleShareImage} downloadPNG={downloadPNG} />;
+        return <HistoryReportsModule db={db} setDb={setDb} showToast={showToast} handlePrint={() => window.print()} user={currentUser} handleShareImage={handleShareImage} downloadPNG={downloadPNG} generatePDFMobile={generatePDFMobile} />;
       case 'settings':
         return <SettingsModule db={db} setDb={setDb} generateId={generateId} user={currentUser} showToast={showToast} requestConfirm={requestConfirm} getAuthToken={getAuthToken} dbVersion={dbVersion} currentUser={currentUser} setSyncStatus={setSyncStatus} />;
       case 'account_settings':
@@ -5886,6 +6001,7 @@ function StudentsModule({ db, setDb, generateId, showToast, softDelete, cascadeD
   const [filterSession, setFilterSession] = useState('');
   const [filterClass, setFilterClass] = useState('');
   const [filterPaymentPlan, setFilterPaymentPlan] = useState('');
+  const [filterStatus, setFilterStatus] = useState('Active');
 
   const [rowsPerPage, setRowsPerPage] = useState<number | string>(10);
   const [currentPage, setCurrentPage] = useState(1);
@@ -5919,7 +6035,7 @@ function StudentsModule({ db, setDb, generateId, showToast, softDelete, cascadeD
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [debouncedSearchTerm, filterLevel, filterSession, filterClass, filterPaymentPlan, rowsPerPage]);
+  }, [debouncedSearchTerm, filterLevel, filterSession, filterClass, filterPaymentPlan, filterStatus, rowsPerPage]);
 
   const handleSave = (e) => {
     e.preventDefault();
@@ -5953,7 +6069,8 @@ function StudentsModule({ db, setDb, generateId, showToast, softDelete, cascadeD
     const matchSessionFilter = filterSession ? getStudentSession(s) === filterSession : true;
     const matchTutor = user?.role === 'tutor' ? parseSessions(user.teachingSession).includes(getStudentSession(s)) : true;
     const matchPlan = filterPaymentPlan ? s.paymentPlan === filterPaymentPlan : true;
-    return matchSearch && matchLevel && matchClass && matchSessionFilter && matchTutor && matchPlan;
+    const matchStatus = filterStatus ? s.status === filterStatus : true;
+    return matchSearch && matchLevel && matchClass && matchSessionFilter && matchTutor && matchPlan && matchStatus;
   }));
 
   const isAll = rowsPerPage === 'All';
@@ -6138,8 +6255,8 @@ function StudentsModule({ db, setDb, generateId, showToast, softDelete, cascadeD
               onChange={(e) => setSearchTerm(e.target.value)}
             />
           </div>
-          {/* Row 2: 4 filter dropdowns evenly distributed */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* Row 2: 5 filter dropdowns evenly distributed */}
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
             <select className="w-full bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2.5 text-white focus:outline-none focus:border-[#00D4FF] transition-all text-sm" value={filterLevel} onChange={(e) => { setFilterLevel(e.target.value); setFilterClass(''); }}>
               <option value="">All Levels</option>
               {validLevelsForTutor.map((l) => <option key={l} value={l}>{l}</option>)}
@@ -6174,6 +6291,15 @@ function StudentsModule({ db, setDb, generateId, showToast, softDelete, cascadeD
               <option value="Monthly">Monthly</option>
               <option value="Per Visit">Per Visit</option>
               <option value="Free">Free</option>
+            </select>
+            <select
+              className="w-full bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2.5 text-white focus:outline-none focus:border-[#00D4FF] transition-all text-sm"
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value)}
+            >
+              <option value="">All Status</option>
+              <option value="Active">Active</option>
+              <option value="Inactive">Inactive</option>
             </select>
           </div>
         </div>
@@ -7519,7 +7645,7 @@ function AssessmentsModule({ db, setDb, generateId, showToast, user }) {
   );
 }
 
-function PaymentsModule({ db, setDb, generateId, showToast, handlePrint, handleShareImage, downloadPNG, softDelete, language = 'en', isDbDirty }) {
+function PaymentsModule({ db, setDb, generateId, showToast, handlePrint, handleShareImage, downloadPNG, softDelete, language = 'en', isDbDirty, generatePDFMobile }) {
   // Fix 8: Persistent month/year filter
   const [month, setMonth] = useLocalStorage<number>('ecg_payments_month', new Date().getMonth() + 1);
   const [year, setYear] = useLocalStorage<number>('ecg_payments_year', new Date().getFullYear());
@@ -7701,11 +7827,18 @@ function PaymentsModule({ db, setDb, generateId, showToast, handlePrint, handleS
     setAmounts((p) => ({ ...p, [student.id]: '' }));
   };
 
+  // FIX #6: PaymentsModule - deteksi mobile + fallback generatePDFMobile
   const localPrintPayment = () => {
     if (!selectedInvoice) return;
-    const originalTitle = document.title;
+    const isMobileUApay = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
     const safeName = selectedInvoice.studentName.replace(/[\s/\\?%*:|"<>-]/g, '_');
-    document.title = `${safeName}_payment`;
+    const filename = `${safeName}_payment`;
+    if (isMobileUApay && generatePDFMobile) {
+      generatePDFMobile('receipt-print', filename);
+      return;
+    }
+    const originalTitle = document.title;
+    document.title = filename;
     window.print();
     setTimeout(() => { document.title = originalTitle; }, 1000);
   };
@@ -9668,7 +9801,7 @@ async function buildVerifyToken(payload: { name: string; studentId: string; clas
     "HMAC", key,
     new TextEncoder().encode(JSON.stringify(payload))
   );
-  const sig = btoa(Array.from(new Uint8Array(sigBuffer)).map(b => String.fromCharCode(b)).join(''));
+  const sig = btoa(String.fromCharCode(...Array.from(new Uint8Array(sigBuffer))));
   return btoa(JSON.stringify({ ...payload, sig }));
 }
 
@@ -9727,7 +9860,7 @@ function VerifyLink({ name, studentId, className, date }: { name: string; studen
     </a>
   );
 }
-function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleShareImage, downloadPNG }) {
+function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleShareImage, downloadPNG, generatePDFMobile }) {
   const [view, setView] = useState('directory');
   const [dirType, setDirType] = useState('student');
   const [selectedId, setSelectedId] = useState(null);
@@ -10150,21 +10283,36 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
       showToast('Teacher comment saved to profile');
     };
 
+    // Helper: true jika diakses dari perangkat mobile/tablet
+    const isMobileUA = () => /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+
+    // FIX #1: handlePrintStudentReport kini memiliki deteksi mobile yang sama
+    // seperti handleDownloadPDF — menggunakan generatePDFMobile di mobile.
     const handlePrintStudentReport = () => {
-      const originalTitle = document.title;
       const safeName = (student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_');
-      document.title = `${safeName}_report`;
+      const periodStr = `${reportPickerYear}-${String(reportPickerMonth).padStart(2, '0')}`;
+      const filename = `${safeName}_report_${periodStr}`;
+      if (isMobileUA()) {
+        generatePDFMobile('report-print', filename);
+        return;
+      }
+      const originalTitle = document.title;
+      document.title = filename;
       window.print();
       setTimeout(() => { document.title = originalTitle; }, 1000);
     };
 
     const handleDownloadPDF = () => {
-      // Print-based PDF: sama kualitasnya dengan Print tapi filename sudah diset otomatis.
-      // html2canvas tidak dipakai karena merusak font web (Inter) dan letter-spacing.
       const safeName = (student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_');
       const periodStr = `${reportPickerYear}-${String(reportPickerMonth).padStart(2, '0')}`;
+      const filename = `${safeName}_report_${periodStr}`;
+      // Mobile: window.print() tidak reliable → gunakan html2canvas + jsPDF
+      if (isMobileUA()) {
+        generatePDFMobile('report-print', filename);
+        return;
+      }
       const originalTitle = document.title;
-      document.title = `${safeName}_report_${periodStr}`;
+      document.title = filename;
       window.print();
       setTimeout(() => { document.title = originalTitle; }, 1500);
     };
@@ -10173,8 +10321,14 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
     const handlePrintJournal = () => {
       const safeName = (student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_');
       const periodStr = `${reportPickerYear}-${String(reportPickerMonth).padStart(2, '0')}`;
+      const filename = `${safeName}_journal_${periodStr}`;
+      // Mobile: window.print() tidak reliable → gunakan html2canvas + jsPDF
+      if (isMobileUA()) {
+        generatePDFMobile('journal-print', filename);
+        return;
+      }
       const originalTitle = document.title;
-      document.title = `${safeName}_journal_${periodStr}`;
+      document.title = filename;
       // Add temporary class to body so CSS can target it
       document.body.classList.add('print-journal-only');
       window.print();
@@ -10691,7 +10845,10 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
         </div>
 
         {/* ── HIDDEN JOURNAL PRINT DIV — only visible when print-journal-only class is on body ── */}
-        <div id="journal-print" className="font-sans text-slate-900 bg-white p-8" style={{ display: 'none' }}>
+        {/* FIX #2: Gunakan class ecg-journal-hidden bukan inline style={{ display:'none' }}
+            agar CSS @media print body.print-journal-only #journal-print { display:block !important }
+            tidak kalah spesifisitas melawan inline style (inline style menang atas class + !important). */}
+        <div id="journal-print" className="ecg-journal-hidden font-sans text-slate-900 bg-white p-8">
           {/* Header */}
           <div className="mb-4">
             <div style={{ height: '4px', background: 'linear-gradient(to right, #1A56DB, #3B82F6, #93C5FD)', borderRadius: '999px', marginBottom: '16px' }} />
@@ -10842,10 +10999,18 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
         return assessDateStr >= startMonthStr && assessDateStr <= endMonthStr;
     });
 
+    // FIX #5: handlePrintTutorReport kini memiliki deteksi mobile
     const handlePrintTutorReport = () => {
-       const originalTitle = document.title;
+       const isMobileUAtutor = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
        const safeName = (tutor?.name || 'tutor').replace(/[\s/\\?%*:|"<>-]/g, '_');
-       document.title = `${safeName}_report`;
+       const periodStr = `${reportPickerYear}-${String(reportPickerMonth).padStart(2, '0')}`;
+       const filename = `${safeName}_tutor_report_${periodStr}`;
+       if (isMobileUAtutor) {
+         generatePDFMobile('tutor-report-print', filename);
+         return;
+       }
+       const originalTitle = document.title;
+       document.title = filename;
        window.print();
        setTimeout(() => { document.title = originalTitle; }, 1000);
     };
@@ -10917,7 +11082,7 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
                         </tr>
                       </thead>
                       <tbody>
-                        {att.slice().sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime()).map(a => (
+                        {att.slice().sort((a,b) => new Date(a.date).getTime() - new Date(b.date).getTime()).map(a => (
                           <tr key={a.id} className="bg-white">
                             <td className="border border-gray-300 p-1.5">{a.date} ({a.day})</td>
                             <td className="border border-gray-300 p-1.5 text-center">{a.time}</td>
@@ -10941,7 +11106,7 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
                         </tr>
                       </thead>
                       <tbody>
-                        {journals.slice().sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime()).map(j => (
+                        {journals.slice().sort((a,b) => new Date(a.date).getTime() - new Date(b.date).getTime()).map(j => (
                           <tr key={j.id} className="bg-white">
                             <td className="border border-gray-300 p-1.5">{j.date}</td>
                             <td className="border border-gray-300 p-1.5">{j.sessionGroup}</td>
@@ -10967,8 +11132,8 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
                       </thead>
                       <tbody>
                         {assessments.slice().sort((a, b) => {
-                           if (Number(b.year) !== Number(a.year)) return Number(b.year) - Number(a.year);
-                           return Number(b.month) - Number(a.month);
+                           if (Number(a.year) !== Number(b.year)) return Number(a.year) - Number(b.year);
+                           return Number(a.month) - Number(b.month);
                         }).map(a => (
                           <tr key={a.id} className="bg-white">
                             <td className="border border-gray-300 p-1.5">{MONTHS[parseInt(a.month)-1]} {a.year}</td>
@@ -10994,8 +11159,8 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
                       </thead>
                       <tbody>
                         {payrolls.slice().sort((a, b) => {
-                           if (Number(b.year) !== Number(a.year)) return Number(b.year) - Number(a.year);
-                           return Number(b.month) - Number(a.month);
+                           if (Number(a.year) !== Number(b.year)) return Number(a.year) - Number(b.year);
+                           return Number(a.month) - Number(b.month);
                         }).map(p => (
                           <tr key={p.id} className="bg-white">
                             <td className="border border-gray-300 p-1.5">{MONTHS[parseInt(p.month)-1]} {p.year}</td>
@@ -12223,7 +12388,7 @@ function JournalsModule({ db, setDb, user, showToast, generateId, softDelete }) 
   );
 }
 
-function PayrollModule({ db, setDb, generateId, showToast, handlePrint, handleShareImage, downloadPNG, softDelete, requestConfirm }) {
+function PayrollModule({ db, setDb, generateId, showToast, handlePrint, handleShareImage, downloadPNG, softDelete, requestConfirm, generatePDFMobile }) {
   const [month, setMonth] = useState(new Date().getMonth() + 1);
   const [year, setYear] = useState(new Date().getFullYear());
   const [selectedPayroll, setSelectedPayroll] = useState(null);
@@ -12328,11 +12493,18 @@ function PayrollModule({ db, setDb, generateId, showToast, handlePrint, handleSh
   const totalPages = isAll ? 1 : Math.ceil(filteredPayroll.length / (rowsNum || 1));
   const paginatedPayroll = isAll ? filteredPayroll : filteredPayroll.slice((currentPage - 1) * rowsNum, currentPage * rowsNum);
 
+  // FIX #6: PayrollModule - deteksi mobile + fallback generatePDFMobile
   const localPrintPayroll = () => {
     if (!selectedPayroll) return;
-    const originalTitle = document.title;
+    const isMobileUApayroll = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
     const safeName = selectedPayroll.tutorName.replace(/[\s/\\?%*:|"<>-]/g, '_');
-    document.title = `${safeName}_payroll_${MONTHS[Number(selectedPayroll.month)-1]}_${selectedPayroll.year}`;
+    const filename = `${safeName}_payroll_${MONTHS[Number(selectedPayroll.month)-1]}_${selectedPayroll.year}`;
+    if (isMobileUApayroll && generatePDFMobile) {
+      generatePDFMobile('payroll-print', filename);
+      return;
+    }
+    const originalTitle = document.title;
+    document.title = filename;
     window.print();
     setTimeout(() => { document.title = originalTitle; }, 1000);
   };
@@ -13838,7 +14010,7 @@ function StudentReadOnlyAttendanceModule({ db, user, language = 'en' }) {
   )
 }
 
-function StudentReadOnlyJournalsModule({ db, user, language = 'en', downloadPNG, handleShareImage }) {
+function StudentReadOnlyJournalsModule({ db, user, language = 'en', downloadPNG, handleShareImage, generatePDFMobile }) {
   const [filterMonth, setFilterMonth] = useState<number | string>(new Date().getMonth() + 1);
   const [filterYear, setFilterYear] = useState(new Date().getFullYear());
 
@@ -13871,8 +14043,15 @@ function StudentReadOnlyJournalsModule({ db, user, language = 'en', downloadPNG,
     : `${filterYear}-${String(filterMonth).padStart(2, '0')}`;
 
   const handlePrintJournal = () => {
+    const filename = `${safeName}_journal_${periodStr}`;
+    // Mobile: window.print() tidak reliable → gunakan html2canvas + jsPDF
+    const isMobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+    if (isMobileUA && generatePDFMobile) {
+      generatePDFMobile('journal-print', filename);
+      return;
+    }
     const originalTitle = document.title;
-    document.title = `${safeName}_journal_${periodStr}`;
+    document.title = filename;
     document.body.classList.add('print-journal-only');
     window.print();
     setTimeout(() => {
@@ -13944,8 +14123,10 @@ function StudentReadOnlyJournalsModule({ db, user, language = 'en', downloadPNG,
 
       {/* ── HIDDEN JOURNAL PRINT DIV ──
            Sama persis dengan pola admin di HistoryReportsModule.
-           display:none di layar; CSS print-journal-only override ke display:block saat @media print. ── */}
-      <div id="journal-print" className="font-sans text-slate-900 bg-white p-8" style={{ display: 'none' }}>
+           FIX #2: Gunakan class ecg-journal-hidden bukan inline style={{ display:'none' }}
+           agar CSS @media print body.print-journal-only #journal-print { display:block !important }
+           tidak kalah spesifisitas melawan inline style. ── */}
+      <div id="journal-print" className="ecg-journal-hidden font-sans text-slate-900 bg-white p-8">
           {/* Header */}
           <div className="flex justify-between items-center pb-4 mb-6 border-b-2 border-blue-600">
             <div className="flex items-center gap-4">
@@ -14029,8 +14210,8 @@ function StudentReadOnlyAssessmentModule({ db, user, language = 'en' }) {
        return true;
     })
     .sort((a, b) => {
-       if (Number(b.year) !== Number(a.year)) return Number(b.year) - Number(a.year);
-       return Number(b.month) - Number(a.month);
+       if (Number(a.year) !== Number(b.year)) return Number(a.year) - Number(b.year);
+       return Number(a.month) - Number(b.month);
     });
 
   return (
@@ -14079,7 +14260,7 @@ function StudentReadOnlyAssessmentModule({ db, user, language = 'en' }) {
   )
 }
 
-function StudentReadOnlyPaymentModule({ db, user, downloadPNG, handleShareImage, language = 'en', showToast }) {
+function StudentReadOnlyPaymentModule({ db, user, downloadPNG, handleShareImage, language = 'en', showToast, generatePDFMobile }) {
   const [filterMonth, setFilterMonth] = useState<number | string>('All');
   const [filterYear, setFilterYear] = useState(new Date().getFullYear());
   const [selectedInvoice, setSelectedInvoice] = useState(null);
@@ -14092,15 +14273,22 @@ function StudentReadOnlyPaymentModule({ db, user, downloadPNG, handleShareImage,
        return true;
     })
     .sort((a, b) => {
-       if (Number(b.year) !== Number(a.year)) return Number(b.year) - Number(a.year);
-       return Number(b.month) - Number(a.month);
+       if (Number(a.year) !== Number(b.year)) return Number(a.year) - Number(b.year);
+       return Number(a.month) - Number(b.month);
     });
 
+  // FIX #6: StudentReadOnlyPaymentModule - deteksi mobile + fallback generatePDFMobile
   const localPrintPayment = () => {
     if (!selectedInvoice) return;
-    const originalTitle = document.title;
+    const isMobileUAstupay = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
     const safeName = (selectedInvoice.studentName || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_');
-    document.title = `${safeName}_payment`;
+    const filename = `${safeName}_payment`;
+    if (isMobileUAstupay && generatePDFMobile) {
+      generatePDFMobile('receipt-print', filename);
+      return;
+    }
+    const originalTitle = document.title;
+    document.title = filename;
     window.print();
     setTimeout(() => { document.title = originalTitle; }, 1000);
   };
@@ -14282,7 +14470,7 @@ function StudentReadOnlyPaymentModule({ db, user, downloadPNG, handleShareImage,
 }
 
 // ADD START
-function StudentReadOnlyReportModule({ db, user, downloadPNG, handleShareImage, language = 'en' }) {
+function StudentReadOnlyReportModule({ db, user, downloadPNG, handleShareImage, language = 'en', generatePDFMobile }) {
   const [reportMonth, setReportMonth] = useState(new Date().getMonth() + 1);
   const [reportYear, setReportYear] = useState(new Date().getFullYear());
 
@@ -14359,9 +14547,16 @@ function StudentReadOnlyReportModule({ db, user, downloadPNG, handleShareImage, 
   }
 
   const handlePrintStudentReport = () => {
-    const originalTitle = document.title;
     const safeName = (student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_');
-    document.title = `${safeName}_report_${MONTHS[reportMonth-1]}_${reportYear}`;
+    const filename = `${safeName}_report_${MONTHS[reportMonth-1]}_${reportYear}`;
+    // Mobile: window.print() tidak reliable → gunakan html2canvas + jsPDF
+    const isMobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+    if (isMobileUA && generatePDFMobile) {
+      generatePDFMobile('report-print', filename);
+      return;
+    }
+    const originalTitle = document.title;
+    document.title = filename;
     window.print();
     setTimeout(() => { document.title = originalTitle; }, 1000);
   };
@@ -15883,7 +16078,7 @@ function DataExportModule({ db }) {
     let r5 = addLetterhead(wsAcademic, 'ACADEMIC PERFORMANCE REPORT', 6);
     const academicRows = db.assessments
       .slice()
-      .sort((a, b) => `${b.year}${b.month}`.localeCompare(`${a.year}${a.month}`))
+      .sort((a, b) => `${a.year}${String(a.month).padStart(2,'0')}`.localeCompare(`${b.year}${String(b.month).padStart(2,'0')}`))
       .map((a) => [
         a.studentId,
         a.studentName,
@@ -15904,8 +16099,8 @@ function DataExportModule({ db }) {
     const wsPayments = wb.addWorksheet('Financial - Payments');
     let r6 = addLetterhead(wsPayments, 'FINANCIAL REPORT - PAYMENTS', 7);
     const sortedPayments = [...db.payments].sort((a, b) => {
-      if (a.date === b.date) return (b.time || '').localeCompare(a.time || '');
-      return b.date.localeCompare(a.date);
+      if (a.date === b.date) return (a.time || '').localeCompare(b.time || '');
+      return a.date.localeCompare(b.date);
     });
     const paidTotal = sortedPayments
       .filter((p) => p.status === 'Paid')
@@ -16980,7 +17175,14 @@ if (typeof document !== 'undefined' && !document.getElementById('ecg-styles')) {
     
     @keyframes scaleIn { from { opacity: 0; transform: scale(0.5); } to { opacity: 1; transform: scale(1); } }
     .receipt-pop { animation: scaleIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
-    
+
+    /* FIX #2: Class pengganti inline style={{ display:'none' }} pada #journal-print.
+       Menggunakan class (bukan inline style) agar CSS @media print body.print-journal-only
+       dapat meng-override dengan display:block !important tanpa kalah spesifisitas.
+       Inline style memiliki spesifisitas (1,0,0,0) — lebih tinggi dari class + !important
+       di beberapa browser engine (terutama Firefox & Chrome mobile). */
+    .ecg-journal-hidden { display: none; }
+
     @media print {
       /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
          PAGE SETUP
@@ -17193,6 +17395,8 @@ if (typeof document !== 'undefined' && !document.getElementById('ecg-styles')) {
          Aktif saat body.print-journal-only + @media print:
          sembunyikan semua, tampilkan hanya #journal-print.
          Dipakai oleh HistoryReportsModule (admin) dan StudentReadOnlyJournalsModule (student).
+         FIX #2: Override class ecg-journal-hidden (bukan inline style) sehingga
+         !important pada display:block benar-benar berlaku di semua browser.
       ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
       @media print {
         body.print-journal-only #report-print,
@@ -17201,7 +17405,10 @@ if (typeof document !== 'undefined' && !document.getElementById('ecg-styles')) {
         body.print-journal-only header,
         body.print-journal-only nav { display: none !important; }
 
-        body.print-journal-only #journal-print {
+        /* FIX #2: Target class ecg-journal-hidden — ini yang menggantikan inline style.
+           Selector class + !important sekarang menang karena tidak ada inline style lagi. */
+        body.print-journal-only #journal-print,
+        body.print-journal-only .ecg-journal-hidden#journal-print {
           display: block !important;
           position: static !important;
           width: 100% !important;
