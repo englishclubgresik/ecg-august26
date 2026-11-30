@@ -5158,37 +5158,114 @@ function MainApp() {
       const element = document.getElementById(elementId);
       if (!element) throw new Error('Element not found: ' + elementId);
 
-      // Clone elemen ke container bersih — aman untuk elemen tersembunyi (journal-print)
+      // ── Kumpulkan semua stylesheet dari halaman (termasuk yang sudah
+      //    diinjeksi oleh injectGlobalStyles) ke dalam satu string CSS.
+      //    Ini memastikan @media print rules, Tailwind utilities, dan
+      //    selector spesifik (#report-print, #journal-print, dsb) tersedia
+      //    saat html2canvas merender clone — persis seperti window.print().
+      let collectedCSS = '';
+      for (const sheet of Array.from(document.styleSheets)) {
+        try {
+          const rules = Array.from(sheet.cssRules || []);
+          for (const rule of rules) {
+            // Ambil blok @media print dan ubah menjadi CSS biasa (tanpa
+            // kondisi media) agar langsung aktif pada clone di layar.
+            if (rule instanceof CSSMediaRule) {
+              const mediaText = rule.conditionText || (rule as any).media?.mediaText || '';
+              if (mediaText.includes('print')) {
+                // Ekstrak isi blok @media print → terapkan tanpa @media wrapper
+                for (const inner of Array.from(rule.cssRules)) {
+                  collectedCSS += inner.cssText + '\n';
+                }
+              }
+            } else {
+              collectedCSS += rule.cssText + '\n';
+            }
+          }
+        } catch (_) {
+          // Sheet cross-origin dilewati
+        }
+      }
+
+      // Jika elementId adalah journal-print, aktifkan juga aturan
+      // body.print-journal-only karena selektor itu tidak aktif di mobile.
+      // Caranya: ganti prefix "body.print-journal-only " dengan "" sehingga
+      // aturannya berlaku tanpa class tersebut.
+      if (elementId === 'journal-print') {
+        collectedCSS = collectedCSS.replace(/body\.print-journal-only\s+/g, '');
+      }
+
+      // Clone elemen ke container bersih — aman untuk elemen tersembunyi
       const clone = element.cloneNode(true) as HTMLElement;
+      // Pastikan clone terlihat (elemen journal-print biasanya disembunyikan)
       clone.style.cssText = [
-        'display:block', 'visibility:visible', 'position:static',
-        'height:auto', 'overflow:visible', 'background:white',
-        'color:#111827', 'font-family:sans-serif',
-        // Kompensasi print-CSS yang tidak aktif di luar @media print:
-        // paksa font & spacing compact agar hasil PDF mirip versi cetak
-        'font-size:10px', 'line-height:1.4',
+        'display:block !important',
+        'visibility:visible !important',
+        'position:static !important',
+        'height:auto !important',
+        'overflow:visible !important',
+        'background:white !important',
+        'color:#111827 !important',
+        'font-family:sans-serif !important',
       ].join(';');
 
+      // Wrapper A4 portrait (794px ≈ lebar A4 @ 96dpi)
       const wrapper = document.createElement('div');
-      // FIX #3: Lebar 794px = lebar A4 portrait @ 96dpi (pt→px 1:1.333)
-      // Ini membuat html2canvas merender dengan proporsi yang benar
       wrapper.style.cssText = [
         'position:absolute', 'top:0', 'left:-9999px',
         'width:794px', 'background:white',
         'z-index:-1', 'overflow:visible', 'pointer-events:none',
       ].join(';');
-      wrapper.appendChild(clone);
+
+      // Injeksikan CSS (termasuk semua aturan print yang sudah di-"flatten")
+      // ke dalam wrapper menggunakan Shadow DOM agar tidak bocor ke halaman utama.
+      // Jika browser tidak support Shadow DOM, fallback ke <style> biasa.
+      let renderRoot: HTMLElement;
+      let shadowRoot: ShadowRoot | null = null;
+      try {
+        shadowRoot = wrapper.attachShadow({ mode: 'open' });
+        const styleEl = document.createElement('style');
+        styleEl.textContent = collectedCSS;
+        shadowRoot.appendChild(styleEl);
+        shadowRoot.appendChild(clone);
+        renderRoot = clone;
+      } catch (_) {
+        // Fallback: injeksi <style> langsung ke wrapper (tanpa Shadow DOM)
+        const styleEl = document.createElement('style');
+        styleEl.textContent = collectedCSS;
+        wrapper.appendChild(styleEl);
+        wrapper.appendChild(clone);
+        renderRoot = clone;
+      }
+
       document.body.appendChild(wrapper);
 
       try {
-        // FIX #1: Tunggu browser selesai layout agar scrollHeight akurat
-        await new Promise<void>(res => requestAnimationFrame(() => setTimeout(res, 120)));
+        // Sembunyikan elemen .print-hidden di dalam clone (tombol, header, dsb)
+        // agar tidak ikut ter-render dalam PDF — sama seperti @media print behavior.
+        const hiddenEls = (shadowRoot ? shadowRoot : wrapper).querySelectorAll('.print-hidden');
+        hiddenEls.forEach((el: Element) => { (el as HTMLElement).style.display = 'none'; });
 
-        // Ambil dimensi dari clone setelah layout selesai
-        const elW = clone.scrollWidth || clone.offsetWidth || 794;
-        const elH = clone.scrollHeight || clone.offsetHeight || 1123;
+        // Tampilkan elemen yang hanya muncul saat print (hidden print:block / print:flex)
+        // Ini mencakup footer gradient dan watermark di #report-print.
+        const printOnlyEls = (shadowRoot ? shadowRoot : wrapper).querySelectorAll(
+          '#report-print .hidden, #journal-print .hidden'
+        );
+        printOnlyEls.forEach((el: Element) => {
+          const h = el as HTMLElement;
+          // Hanya tampilkan jika memang punya class print:block atau print:flex
+          if (h.className && (h.className.includes('print:block') || h.className.includes('print:flex') || h.className.includes('print:flex'))) {
+            h.style.display = h.className.includes('print:flex') ? 'flex' : 'block';
+          }
+        });
 
-        const canvas = await window.html2canvas!(clone, {
+        // Tunggu browser selesai layout agar scrollHeight akurat
+        await new Promise<void>(res => requestAnimationFrame(() => setTimeout(res, 200)));
+
+        const elW = renderRoot.scrollWidth || renderRoot.offsetWidth || 794;
+        const elH = renderRoot.scrollHeight || renderRoot.offsetHeight || 1123;
+
+        const canvas = await window.html2canvas!(renderRoot, {
           scale: 2,
           backgroundColor: '#ffffff',
           useCORS: true,
@@ -14122,77 +14199,123 @@ function StudentReadOnlyJournalsModule({ db, user, language = 'en', downloadPNG,
       </Card>
 
       {/* ── HIDDEN JOURNAL PRINT DIV ──
-           Sama persis dengan pola admin di HistoryReportsModule.
            FIX #2: Gunakan class ecg-journal-hidden bukan inline style={{ display:'none' }}
            agar CSS @media print body.print-journal-only #journal-print { display:block !important }
            tidak kalah spesifisitas melawan inline style. ── */}
       <div id="journal-print" className="ecg-journal-hidden font-sans text-slate-900 bg-white p-8">
-          {/* Header */}
-          <div className="flex justify-between items-center pb-4 mb-6 border-b-2 border-blue-600">
-            <div className="flex items-center gap-4">
-              <img src={LOGO_URL} className="h-14 object-contain" alt="Logo" />
-              <div className="border-l border-slate-200 pl-4">
-                <p className="text-xs font-bold text-blue-600 uppercase tracking-widest">English Club Gresik</p>
-                <p className="text-xs text-slate-400 mt-0.5">Perumahan Taman Anggrek Blok AB 05, Kedanyang, Kebomas, Gresik</p>
-                <p className="text-xs text-slate-400">www.englishclub.my.id</p>
+        {/* Header — premium, sama dengan admin journal-print */}
+        <div style={{ marginBottom: '16px' }}>
+          <div style={{ height: '4px', background: 'linear-gradient(to right, #1A56DB, #3B82F6, #93C5FD)', borderRadius: '999px', marginBottom: '16px' }} />
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '12px', borderBottom: '1px solid #e2e8f0' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+              <img src={LOGO_URL} style={{ height: '56px', objectFit: 'contain' }} alt="Logo" />
+              <div style={{ borderLeft: '1px solid #e2e8f0', paddingLeft: '16px' }}>
+                <p style={{ fontSize: '10px', fontWeight: 800, color: '#1A56DB', textTransform: 'uppercase', letterSpacing: '1px' }}>English Club Gresik</p>
+                <p style={{ fontSize: '10px', color: '#94a3b8', marginTop: '2px' }}>Perumahan Taman Anggrek Blok AB 05, Kedanyang, Kebomas, Gresik</p>
+                <p style={{ fontSize: '10px', color: '#94a3b8' }}>www.englishclub.my.id</p>
               </div>
             </div>
-            <div className="text-right">
-              <h1 className="text-xl font-black text-slate-900 uppercase leading-none">Learning Journal</h1>
-              <p className="text-xs text-slate-500 mt-1">Period: {periodLabel}</p>
+            <div style={{ textAlign: 'right' }}>
+              <p style={{ fontSize: '22px', fontWeight: 900, color: '#0f172a', textTransform: 'uppercase', lineHeight: 1 }}>Learning Journal</p>
+              <p style={{ fontSize: '22px', fontWeight: 900, color: '#1A56DB', textTransform: 'uppercase', lineHeight: 1 }}>Session Log</p>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>
+                <span style={{ fontSize: '10px', color: '#94a3b8', textTransform: 'uppercase' }}>Period:</span>
+                <span style={{ fontSize: '11px', fontWeight: 600, color: '#334155' }}>{periodLabel}</span>
+              </div>
             </div>
           </div>
+        </div>
 
-          {/* Student Info */}
-          <div className="mb-5 p-3 bg-slate-50 border border-slate-200 rounded-lg grid grid-cols-2 gap-x-6 gap-y-1 text-xs">
-            <div><span className="text-slate-400 uppercase tracking-wide text-[10px]">Student Name</span><p className="font-bold text-slate-800">{student?.name || user.name}</p></div>
-            <div><span className="text-slate-400 uppercase tracking-wide text-[10px]">Student ID</span><p className="font-bold text-slate-800">{student?.id || '-'}</p></div>
-            <div><span className="text-slate-400 uppercase tracking-wide text-[10px]">Level</span><p className="font-bold text-slate-800">{student?.level || '-'}</p></div>
-            <div><span className="text-slate-400 uppercase tracking-wide text-[10px]">Class</span><p className="font-bold text-slate-800">{student?.class || '-'}</p></div>
+        {/* Student Identity Strip */}
+        <div style={{ marginBottom: '16px', background: 'linear-gradient(135deg, #EFF6FF, #F8FAFC)', border: '1px solid #bfdbfe', borderRadius: '10px', padding: '12px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div>
+            <p style={{ fontSize: '9px', fontWeight: 800, color: '#3B82F6', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '2px' }}>Student</p>
+            <p style={{ fontSize: '15px', fontWeight: 900, color: '#0f172a', lineHeight: 1.2 }}>{student?.name || user.name}</p>
+            <p style={{ fontSize: '10px', color: '#94a3b8', marginTop: '2px' }}>
+              ID: <span style={{ fontWeight: 600, color: '#475569' }}>{student?.id || '-'}</span>
+              &nbsp;·&nbsp; {student?.level || '-'} — {student?.class || '-'}
+              &nbsp;·&nbsp; {getStudentSession(student) || '-'}
+            </p>
           </div>
+          <div style={{ textAlign: 'right' }}>
+            <p style={{ fontSize: '9px', fontWeight: 800, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '2px' }}>Total Sessions</p>
+            <p style={{ fontSize: '22px', fontWeight: 900, color: '#0f172a', lineHeight: 1 }}>{myJournals.length}</p>
+          </div>
+        </div>
 
-          {/* Journal Table */}
-          {myJournals.length > 0 ? (
-            <table className="w-full border-collapse text-xs">
-              <thead>
-                <tr className="bg-blue-600 text-white">
-                  <th className="border border-blue-500 p-2 text-center w-8">No.</th>
-                  <th className="border border-blue-500 p-2 text-center w-24">Date</th>
-                  <th className="border border-blue-500 p-2 text-left">Topic</th>
-                  <th className="border border-blue-500 p-2 text-left">Activities</th>
-                  <th className="border border-blue-500 p-2 text-left">Follow-Up</th>
-                  <th className="border border-blue-500 p-2 text-center w-24">Tutor</th>
+        {/* Section label */}
+        <p style={{ fontSize: '11px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.8px', marginBottom: '8px' }}>Learning Journal Log</p>
+
+        {/* Table */}
+        {myJournals.length > 0 ? (
+          <table style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid #e2e8f0', borderRadius: '10px', overflow: 'hidden', fontSize: '10px' }}>
+            <thead>
+              <tr style={{ background: '#EFF6FF', color: '#1E3A8A' }}>
+                <th style={{ padding: '8px 10px', fontWeight: 600, textAlign: 'center', width: '28px', borderBottom: '1px solid #e2e8f0' }}>No</th>
+                <th style={{ padding: '8px 10px', fontWeight: 600, width: '80px', borderBottom: '1px solid #e2e8f0' }}>Date</th>
+                <th style={{ padding: '8px 10px', fontWeight: 600, width: '110px', borderBottom: '1px solid #e2e8f0' }}>Topic / Material</th>
+                <th style={{ padding: '8px 10px', fontWeight: 600, borderBottom: '1px solid #e2e8f0' }}>Activities</th>
+                <th style={{ padding: '8px 10px', fontWeight: 600, width: '110px', borderBottom: '1px solid #e2e8f0' }}>Follow Up / Notes</th>
+                <th style={{ padding: '8px 10px', fontWeight: 600, width: '90px', textAlign: 'center', borderBottom: '1px solid #e2e8f0' }}>Tutor</th>
+              </tr>
+            </thead>
+            <tbody>
+              {myJournals.map((j, idx) => (
+                <tr key={j.id} style={{ background: idx % 2 === 0 ? '#ffffff' : '#FAFAFA', borderBottom: '1px solid #e2e8f0' }}>
+                  <td style={{ padding: '7px 10px', textAlign: 'center', color: '#64748b' }}>{idx + 1}</td>
+                  <td style={{ padding: '7px 10px', fontWeight: 600, color: '#0f172a', whiteSpace: 'nowrap' }}>
+                    {new Date(j.date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+                  </td>
+                  <td style={{ padding: '7px 10px', fontWeight: 500, color: '#334155' }}>{j.topic}</td>
+                  <td style={{ padding: '7px 10px', color: '#475569', lineHeight: 1.4 }}>{j.activities || '—'}</td>
+                  <td style={{ padding: '7px 10px', color: '#64748b', fontStyle: 'italic', lineHeight: 1.4 }}>{j.followUp || '—'}</td>
+                  <td style={{ padding: '7px 10px', textAlign: 'center', color: '#334155', fontWeight: 500 }}>{getJournalTutorName(j, db.calendar)}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {myJournals.map((j, idx) => (
-                  <tr key={j.id} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}>
-                    <td className="border border-slate-200 p-2 text-center font-bold text-slate-500">{idx + 1}</td>
-                    <td className="border border-slate-200 p-2 text-center text-slate-700">{j.date}</td>
-                    <td className="border border-slate-200 p-2 font-semibold text-slate-800">{j.topic}</td>
-                    <td className="border border-slate-200 p-2 text-slate-700">{j.activities}</td>
-                    <td className="border border-slate-200 p-2 text-slate-500 italic">{j.followUp || '—'}</td>
-                    <td className="border border-slate-200 p-2 text-center text-slate-700">{getJournalTutorName(j, db.calendar)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <p className="text-center text-slate-400 py-8">No journal entries for this period.</p>
-          )}
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p style={{ textAlign: 'center', color: '#94a3b8', padding: '32px 0' }}>No journal entries for this period.</p>
+        )}
 
-          {/* Footer */}
-          <div className="mt-8 pt-4 border-t border-slate-200 flex justify-between items-end text-xs text-slate-400">
-            <div>
-              <p>Generated: {new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' })}</p>
-              <p>English Club Gresik — www.englishclub.my.id</p>
-            </div>
-            <div className="text-right">
-              <p className="text-[10px] text-slate-300">Student Signature</p>
-              <div className="mt-6 border-b border-slate-400 w-32 ml-auto" />
-              <p className="mt-1 font-semibold text-slate-600">{student?.name || user.name}</p>
+        {/* Signature */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: '24px', paddingTop: '12px', borderTop: '1px solid #e2e8f0' }}>
+          {/* Kiri: Student */}
+          <div style={{ textAlign: 'left' }}>
+            <p style={{ fontSize: '11px', color: '#64748b', marginBottom: '24px' }}>Gresik, {new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' })}</p>
+            <div style={{ borderTop: '2px solid #0f172a', paddingTop: '6px', display: 'inline-block', minWidth: '160px' }}>
+              <p style={{ fontWeight: 900, color: '#0f172a', fontSize: '12px', letterSpacing: '0.3px' }}>{student?.name || user.name}</p>
+              <p style={{ fontSize: '10px', color: '#64748b' }}>Student</p>
+              <p style={{ fontSize: '9px', color: '#1A56DB', fontWeight: 600, marginTop: '2px' }}>English Club Gresik</p>
             </div>
           </div>
+          {/* Tengah: Official note */}
+          <div style={{ fontSize: '10px', color: '#94a3b8', textAlign: 'center', lineHeight: 1.6 }}>
+            <p style={{ fontWeight: 700, color: '#64748b', textTransform: 'uppercase', fontSize: '9px', letterSpacing: '0.6px' }}>Official Document</p>
+            <p>This journal log is issued by English Club Gresik</p>
+            <p>and reflects the student's learning activities</p>
+            <p>for the stated reporting period.</p>
+          </div>
+          {/* Kanan: Academic Advisor */}
+          <div style={{ textAlign: 'right' }}>
+            <p style={{ fontSize: '11px', color: '#64748b', marginBottom: '24px' }}>Gresik, {new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' })}</p>
+            <div style={{ borderTop: '2px solid #0f172a', paddingTop: '6px', display: 'inline-block', minWidth: '160px' }}>
+              <p style={{ fontWeight: 900, color: '#0f172a', fontSize: '12px', letterSpacing: '0.3px' }}>Akhmad Akmal Rifqi</p>
+              <p style={{ fontSize: '10px', color: '#64748b' }}>Academic Advisor</p>
+              <p style={{ fontSize: '9px', color: '#1A56DB', fontWeight: 600, marginTop: '2px' }}>English Club Gresik</p>
+            </div>
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div style={{ marginTop: '12px' }}>
+          <div style={{ height: '1px', background: 'linear-gradient(to right, #1A56DB, #3B82F6, #93C5FD)', marginBottom: '8px' }} />
+          <div style={{ fontSize: '9.5px', color: '#94a3b8', display: 'flex', justifyContent: 'space-between' }}>
+            <span style={{ fontWeight: 600, color: '#64748b' }}>English Club Gresik — Academic Division</span>
+            <span>Issued &amp; Certified by Academic Division</span>
+            <span style={{ fontWeight: 600, color: '#1A56DB' }}>www.englishclub.my.id</span>
+          </div>
+        </div>
       </div>
     </div>
   )
@@ -17391,41 +17514,71 @@ if (typeof document !== 'undefined' && !document.getElementById('ecg-styles')) {
       h2, h3, h4 { page-break-after: avoid !important; }
 
       /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-         JOURNAL-ONLY PRINT MODE (Admin & Student)
-         Aktif saat body.print-journal-only + @media print:
-         sembunyikan semua, tampilkan hanya #journal-print.
-         Dipakai oleh HistoryReportsModule (admin) dan StudentReadOnlyJournalsModule (student).
-         FIX #2: Override class ecg-journal-hidden (bukan inline style) sehingga
-         !important pada display:block benar-benar berlaku di semua browser.
+         WATERMARK — tampil saat cetak (hidden di layar via hidden class)
       ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
-      @media print {
-        body.print-journal-only #report-print,
-        body.print-journal-only #report-control-bar,
-        body.print-journal-only aside,
-        body.print-journal-only header,
-        body.print-journal-only nav { display: none !important; }
+      #report-print .hidden { display: flex !important; }
 
-        /* FIX #2: Target class ecg-journal-hidden — ini yang menggantikan inline style.
-           Selector class + !important sekarang menang karena tidak ada inline style lagi. */
-        body.print-journal-only #journal-print,
-        body.print-journal-only .ecg-journal-hidden#journal-print {
-          display: block !important;
-          position: static !important;
-          width: 100% !important;
-          background: white !important;
-          padding: 0 !important;
-          font-family: sans-serif !important;
-          color: #0f172a !important;
-          font-size: 10px !important;
-        }
-        body.print-journal-only #journal-print * {
-          visibility: visible !important;
-        }
+      /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+         FOOTER — tampil saat cetak (hidden di layar via hidden class)
+      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
+      #report-print .hidden.print\:block { display: block !important; }
+      #report-print .hidden.print\:flex  { display: flex !important; }
+
+      /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+         JOURNAL-ONLY PRINT MODE (Admin & Student)
+         Aktif saat body.print-journal-only + @media print.
+      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
+      body.print-journal-only #report-print,
+      body.print-journal-only #report-control-bar,
+      body.print-journal-only aside,
+      body.print-journal-only header,
+      body.print-journal-only nav { display: none !important; }
+
+      body.print-journal-only #journal-print,
+      body.print-journal-only .ecg-journal-hidden#journal-print {
+        display: block !important;
+        position: static !important;
+        width: 100% !important;
+        background: white !important;
+        padding: 32px !important;
+        font-family: 'Inter', sans-serif !important;
+        color: #0f172a !important;
+        font-size: 10px !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      body.print-journal-only #journal-print * {
+        visibility: visible !important;
       }
 
+      /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+         JOURNAL-PRINT TYPOGRAPHY & COLORS (desktop & mobile PDF)
+      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
+      #journal-print table {
+        border-collapse: collapse !important;
+        width: 100% !important;
+        font-size: 10px !important;
+      }
+      #journal-print th, #journal-print td {
+        padding: 7px 10px !important;
+        line-height: 1.4 !important;
+        border-bottom: 1px solid #e2e8f0 !important;
+      }
+      #journal-print thead tr {
+        background: #EFF6FF !important;
+        color: #1E3A8A !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      /* Pastikan gradient student identity strip tercetak */
+      #journal-print [style*="linear-gradient(135deg, #EFF6FF"] {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
 
-
-      /* Non-report */
+      /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+         NON-REPORT GLOBAL SPACING
+      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
       .mb-8 { margin-bottom: 0.5rem !important; }
       .mb-6 { margin-bottom: 0.5rem !important; }
       .mt-8 { margin-top: 0.5rem !important; }
