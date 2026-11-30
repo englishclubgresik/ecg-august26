@@ -5129,227 +5129,186 @@ function MainApp() {
   };
 
   // ── PDF Preview Modal State ──────────────────────────────────────────────
+  // previewPages: array of PNG data-URLs (satu per halaman A4).
+  // pdfBlob: file PDF yang siap diunduh.
+  // Menggunakan PNG preview (bukan iframe) agar kompatibel dengan iOS Safari
+  // dan Android Chrome yang tidak bisa render PDF di dalam <iframe>.
   const [pdfPreviewState, setPdfPreviewState] = React.useState<{
     open: boolean;
-    pdfUrl: string | null;
+    previewPages: string[];   // PNG data-URL tiap halaman, untuk tampilan preview
     filename: string;
     pdfBlob: Blob | null;
-  }>({ open: false, pdfUrl: null, filename: '', pdfBlob: null });
+    generating: boolean;
+  }>({ open: false, previewPages: [], filename: '', pdfBlob: null, generating: false });
 
   const closePdfPreview = () => {
-    if (pdfPreviewState.pdfUrl) URL.revokeObjectURL(pdfPreviewState.pdfUrl);
-    setPdfPreviewState({ open: false, pdfUrl: null, filename: '', pdfBlob: null });
+    setPdfPreviewState({ open: false, previewPages: [], filename: '', pdfBlob: null, generating: false });
   };
 
   const downloadPdfFromPreview = () => {
     if (!pdfPreviewState.pdfBlob || !pdfPreviewState.filename) return;
+    const url = URL.createObjectURL(pdfPreviewState.pdfBlob);
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(pdfPreviewState.pdfBlob);
+    a.href = url;
     a.download = `${pdfPreviewState.filename}.pdf`;
+    document.body.appendChild(a);
     a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 3000);
     showToast('PDF Downloaded!');
   };
 
   // ── PDF Preview Modal Component ──────────────────────────────────────────
+  // Preview menggunakan <img> (PNG per halaman) bukan <iframe> karena:
+  // - iOS Safari: memblokir blob PDF di iframe
+  // - Android Chrome: sering gagal render PDF di iframe dalam PWA/tab
   const PdfPreviewModal = () => {
     if (!pdfPreviewState.open) return null;
+    const { previewPages, filename, pdfBlob, generating } = pdfPreviewState;
     return ReactDOM.createPortal(
-      <div
-        style={{
-          position: 'fixed', inset: 0, zIndex: 99999,
-          background: 'rgba(0,0,0,0.85)',
-          display: 'flex', flexDirection: 'column',
-          alignItems: 'center', justifyContent: 'flex-start',
-        }}
-        onClick={(e) => { if (e.target === e.currentTarget) closePdfPreview(); }}
-      >
-        {/* Header bar */}
+      <div style={{
+        position: 'fixed', inset: 0, zIndex: 99999,
+        background: 'rgba(0,0,0,0.92)',
+        display: 'flex', flexDirection: 'column',
+      }}>
+        {/* ── Header ── */}
         <div style={{
-          width: '100%', maxWidth: 900,
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          padding: '12px 16px',
-          background: '#0A0E17',
-          borderBottom: '1px solid #1e293b',
-          flexShrink: 0,
+          padding: '10px 14px', flexShrink: 0,
+          background: '#0A0E17', borderBottom: '1px solid #1e293b',
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <FileText size={18} color="#00D4FF" />
-            <span style={{ color: '#F3F4F6', fontWeight: 600, fontSize: 14 }}>
-              Preview PDF
-            </span>
-            <span style={{ color: '#9CA3AF', fontSize: 12, marginLeft: 4 }}>
-              {pdfPreviewState.filename}.pdf
-            </span>
+            <FileText size={16} color="#00D4FF" />
+            <span style={{ color: '#F3F4F6', fontWeight: 700, fontSize: 14 }}>Preview PDF</span>
+            <span style={{ color: '#6B7280', fontSize: 11, marginLeft: 2 }}>{filename}.pdf</span>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button
-              onClick={downloadPdfFromPreview}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 6,
-                background: '#00D4FF', color: '#000',
-                border: 'none', borderRadius: 8,
-                padding: '8px 16px', fontWeight: 700, fontSize: 13,
-                cursor: 'pointer',
-              }}
-            >
-              <Download size={15} /> Download PDF
-            </button>
+            {pdfBlob && (
+              <button
+                onClick={downloadPdfFromPreview}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 6,
+                  background: '#00D4FF', color: '#000',
+                  border: 'none', borderRadius: 8,
+                  padding: '8px 14px', fontWeight: 700, fontSize: 13,
+                  cursor: 'pointer', whiteSpace: 'nowrap',
+                }}
+              >
+                <Download size={14} /> Download PDF
+              </button>
+            )}
             <button
               onClick={closePdfPreview}
               style={{
                 background: '#1e293b', color: '#9CA3AF',
                 border: '1px solid #334155', borderRadius: 8,
-                padding: '8px 12px', cursor: 'pointer',
+                padding: '8px 10px', cursor: 'pointer',
                 display: 'flex', alignItems: 'center',
               }}
               title="Tutup"
-            >
-              <X size={16} />
-            </button>
+            ><X size={16} /></button>
           </div>
         </div>
 
-        {/* PDF iframe viewer */}
+        {/* ── Scrollable preview area ── */}
         <div style={{
-          flex: 1, width: '100%', maxWidth: 900,
-          overflow: 'hidden',
-          background: '#1a1a1a',
+          flex: 1, overflowY: 'auto', overflowX: 'hidden',
+          padding: '16px 12px',
+          display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16,
+          background: '#111827',
         }}>
-          {pdfPreviewState.pdfUrl ? (
-            <iframe
-              src={pdfPreviewState.pdfUrl + '#toolbar=1&navpanes=0'}
-              style={{ width: '100%', height: '100%', border: 'none', minHeight: '70vh' }}
-              title="PDF Preview"
-            />
-          ) : (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#9CA3AF' }}>
-              <div style={{ textAlign: 'center' }}>
-                <FileText size={48} color="#334155" style={{ marginBottom: 12 }} />
-                <p>Memuat preview PDF…</p>
-              </div>
+          {generating ? (
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 16, color: '#9CA3AF' }}>
+              <RefreshCw size={32} color="#00D4FF" style={{ animation: 'spin 1s linear infinite' }} />
+              <span style={{ fontSize: 14 }}>Membuat preview…</span>
             </div>
-          )}
+          ) : previewPages.length === 0 ? (
+            <div style={{ color: '#9CA3AF', textAlign: 'center', marginTop: 40 }}>
+              <FileText size={40} color="#334155" />
+              <p style={{ marginTop: 8 }}>Tidak ada halaman untuk ditampilkan.</p>
+            </div>
+          ) : previewPages.map((pageUrl, i) => (
+            <div key={i} style={{
+              width: '100%', maxWidth: 600,
+              background: '#fff', borderRadius: 6,
+              boxShadow: '0 4px 24px rgba(0,0,0,0.5)',
+              overflow: 'hidden',
+            }}>
+              {previewPages.length > 1 && (
+                <div style={{ background: '#f1f5f9', padding: '4px 10px', fontSize: 10, color: '#64748b', textAlign: 'right' }}>
+                  Halaman {i + 1} / {previewPages.length}
+                </div>
+              )}
+              <img
+                src={pageUrl}
+                alt={`Halaman ${i + 1}`}
+                style={{ width: '100%', display: 'block' }}
+              />
+            </div>
+          ))}
         </div>
 
-        {/* Footer hint for mobile */}
+        {/* ── Footer ── */}
         <div style={{
-          width: '100%', padding: '10px 16px',
-          background: '#0A0E17',
-          borderTop: '1px solid #1e293b',
-          textAlign: 'center',
+          padding: '10px 16px', background: '#0A0E17',
+          borderTop: '1px solid #1e293b', textAlign: 'center', flexShrink: 0,
         }}>
           <p style={{ color: '#6B7280', fontSize: 11, margin: 0 }}>
-            Tap <strong style={{ color: '#00D4FF' }}>Download PDF</strong> untuk menyimpan file ke perangkat Anda
+            Periksa preview di atas, lalu tap{' '}
+            <strong style={{ color: '#00D4FF' }}>Download PDF</strong>{' '}
+            untuk menyimpan ke perangkat Anda.
           </p>
         </div>
+        <style>{`@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}`}</style>
       </div>,
       document.body
     );
   };
 
-  // ── generatePDFMobile: fallback PDF download untuk mobile ──────────────────
-  // window.print() tidak reliable di browser mobile (iOS Safari, Android Chrome).
-  // Fungsi ini menggunakan html2canvas + jsPDF sebagai pengganti.
-  // Mendukung multi-halaman A4 secara otomatis.
+  // ── generatePDFMobile ──────────────────────────────────────────────────────
+  // Perbaikan kritis untuk mobile:
   //
-  // FIX #1: Tambah requestAnimationFrame + 100ms delay setelah append ke DOM
-  //         agar browser sempat melakukan layout dan scrollHeight terukur akurat.
-  // FIX #3: Clone ditempatkan di wrapper 794px lebar (A4 portrait px equivalent)
-  //         sehingga font & spacing sudah proporsional meski tidak di-@media print.
-  // FIX PREVIEW: Alih-alih langsung pdf.save(), tampilkan preview modal terlebih
-  //         dahulu agar user bisa mengecek hasil sebelum mengunduh.
+  // MASALAH LAMA:
+  //   • position:fixed + left:-9999px → browser mobile tidak layout elemen
+  //     di luar viewport → scrollWidth/scrollHeight = 0 → canvas kosong/error.
+  //   • iframe PDF tidak bisa di iOS Safari & Android Chrome (security policy).
+  //
+  // SOLUSI BARU:
+  //   • Wrapper menggunakan position:absolute di dalam div off-screen yang
+  //     di-append ke body dengan opacity:0; visibility:hidden; height:0;overflow:hidden
+  //     Ini memaksa browser melakukan layout tanpa menampilkan ke user.
+  //   • Preview menggunakan <img> PNG per halaman (bukan iframe PDF).
+  //   • Tambah delay 500ms agar layout benar-benar selesai di mobile.
+  //   • scale diturunkan ke 1.5 untuk hemat memori di mobile (cegah OOM crash).
   const generatePDFMobile = async (elementId: string, filename: string) => {
-    showToast('Generating PDF preview, mohon tunggu…', 'success');
+    // Tampilkan modal preview lebih awal dengan status generating
+    setPdfPreviewState({ open: true, previewPages: [], filename, pdfBlob: null, generating: true });
 
-    // ID unik untuk style sementara yang diinjeksikan ke <head>
     const TEMP_STYLE_ID = '__ecg_pdf_temp_style__';
-    let wrapper: HTMLElement | null = null;
+    let offscreenContainer: HTMLElement | null = null;
 
     try {
       // ── 1. Load html2canvas ──────────────────────────────────────────
       if (!window.html2canvas) {
         const s = document.createElement('script');
         s.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';
-        document.body.appendChild(s);
-        await new Promise<void>((res, rej) => {
-          s.onload = () => res();
-          s.onerror = () => rej(new Error('Gagal load html2canvas'));
-        });
+        document.head.appendChild(s);
+        await new Promise<void>((res, rej) => { s.onload = () => res(); s.onerror = () => rej(new Error('Gagal load html2canvas. Periksa koneksi internet.')); });
       }
 
       // ── 2. Load jsPDF ────────────────────────────────────────────────
       if (!window.jspdf?.jsPDF) {
         const s2 = document.createElement('script');
         s2.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
-        document.body.appendChild(s2);
-        await new Promise<void>((res, rej) => {
-          s2.onload = () => res();
-          s2.onerror = () => rej(new Error('Gagal load jsPDF'));
-        });
+        document.head.appendChild(s2);
+        await new Promise<void>((res, rej) => { s2.onload = () => res(); s2.onerror = () => rej(new Error('Gagal load jsPDF. Periksa koneksi internet.')); });
       }
 
       // ── 3. Dapatkan elemen sumber ────────────────────────────────────
       const element = document.getElementById(elementId);
-      if (!element) throw new Error('Element tidak ditemukan: ' + elementId);
+      if (!element) throw new Error(`Elemen #${elementId} tidak ditemukan. Pastikan halaman sudah termuat penuh.`);
 
-      // ── 4. Clone elemen ke wrapper tersembunyi di document biasa ─────
-      //    CATATAN: html2canvas TIDAK bisa merender Shadow DOM,
-      //    jadi kita harus tetap di document tree utama.
-      //    Wrapper diposisikan di luar layar (left: -9999px).
-      const clone = element.cloneNode(true) as HTMLElement;
-
-      // Paksa clone terlihat & proporsional A4
-      clone.style.cssText = '';  // reset dulu agar tidak ada konflik
-      clone.setAttribute('style', [
-        'display:block',
-        'visibility:visible',
-        'position:static',
-        'height:auto',
-        'overflow:visible',
-        'background:white',
-        'color:#111827',
-        'font-family:Inter,sans-serif',
-        'font-size:10px',
-        'line-height:1.5',
-        'width:794px',
-        'box-sizing:border-box',
-      ].join(';'));
-
-      // Sembunyikan elemen .print-hidden di dalam clone
-      Array.from(clone.querySelectorAll('.print-hidden')).forEach((el) => {
-        (el as HTMLElement).style.display = 'none';
-      });
-
-      // Tampilkan elemen yang hanya muncul saat print (hidden print:block/flex)
-      Array.from(clone.querySelectorAll('.hidden')).forEach((el) => {
-        const h = el as HTMLElement;
-        const cls = h.className || '';
-        if (cls.includes('print:block')) h.style.display = 'block';
-        else if (cls.includes('print:flex')) h.style.display = 'flex';
-      });
-
-      // Untuk journal-print: hapus class ecg-journal-hidden supaya visible
-      clone.classList.remove('ecg-journal-hidden');
-
-      wrapper = document.createElement('div');
-      wrapper.setAttribute('style', [
-        'position:fixed',
-        'top:0',
-        'left:-9999px',
-        'width:794px',
-        'background:white',
-        'z-index:-9999',
-        'overflow:visible',
-        'pointer-events:none',
-      ].join(';'));
-      wrapper.appendChild(clone);
-      document.body.appendChild(wrapper);
-
-      // ── 5. Injeksikan print-CSS sebagai style sementara ke <head> ────
-      //    Kumpulkan semua blok @media print dari stylesheet yang ada,
-      //    lalu terapkan sebagai CSS biasa (tanpa @media wrapper) agar
-      //    aktif saat html2canvas merender clone di layar.
+      // ── 4. Clone & siapkan print styles ─────────────────────────────
       let printCSS = '';
       for (const sheet of Array.from(document.styleSheets)) {
         try {
@@ -5357,82 +5316,146 @@ function MainApp() {
             if (rule instanceof CSSMediaRule) {
               const mt = rule.conditionText || (rule as any).media?.mediaText || '';
               if (mt.includes('print')) {
-                for (const inner of Array.from(rule.cssRules)) {
-                  printCSS += inner.cssText + '\n';
-                }
+                for (const inner of Array.from(rule.cssRules)) printCSS += inner.cssText + '\n';
               }
             }
           }
         } catch (_) { /* cross-origin sheet, skip */ }
       }
-
-      // Untuk journal: strip prefix body.print-journal-only
       if (elementId === 'journal-print') {
         printCSS = printCSS.replace(/body\.print-journal-only\s*/g, '');
       }
 
-      // Pastikan tidak ada style lama yang tertinggal
-      const oldStyle = document.getElementById(TEMP_STYLE_ID);
-      if (oldStyle) oldStyle.remove();
-
+      // Injeksikan print-CSS sebagai style biasa (tanpa @media wrapper)
+      document.getElementById(TEMP_STYLE_ID)?.remove();
       const tempStyle = document.createElement('style');
       tempStyle.id = TEMP_STYLE_ID;
       tempStyle.textContent = printCSS;
       document.head.appendChild(tempStyle);
 
-      // ── 6. Tunggu layout selesai ─────────────────────────────────────
-      await new Promise<void>(res => requestAnimationFrame(() => setTimeout(res, 250)));
+      // Clone elemen
+      const clone = element.cloneNode(true) as HTMLElement;
+      clone.removeAttribute('style');
+      clone.setAttribute('style', [
+        'display:block', 'visibility:visible', 'position:relative',
+        'height:auto', 'overflow:visible',
+        'background:white', 'color:#111827',
+        'font-family:Inter,sans-serif', 'font-size:10px', 'line-height:1.5',
+        'width:794px', 'max-width:794px', 'box-sizing:border-box',
+        'padding:32px',
+      ].join(';'));
 
-      // ── 7. Render dengan html2canvas ─────────────────────────────────
-      const elW = clone.scrollWidth || clone.offsetWidth || 794;
-      const elH = clone.scrollHeight || clone.offsetHeight || 1123;
+      // Sembunyikan .print-hidden, tampilkan .hidden.print:block/flex
+      clone.querySelectorAll('.print-hidden').forEach((el) => { (el as HTMLElement).style.display = 'none'; });
+      clone.querySelectorAll('.hidden').forEach((el) => {
+        const h = el as HTMLElement;
+        const cls = h.className || '';
+        if (cls.includes('print:block')) h.style.display = 'block';
+        else if (cls.includes('print:flex')) h.style.display = 'flex';
+      });
+      clone.classList.remove('ecg-journal-hidden');
 
-      const canvas = await window.html2canvas!(clone, {
-        scale: 2,
+      // ── 5. Off-screen container: position:absolute TAPI di dalam
+      //       container yang opacity:0 dan overflow:hidden agar browser
+      //       tetap melakukan layout (tidak seperti display:none).
+      //       KRITIS untuk mobile: left:-9999px pada fixed element tidak
+      //       dirender browser mobile, tapi absolute di dalam hidden container
+      //       tetap mendapat layout pass yang benar.
+      offscreenContainer = document.createElement('div');
+      offscreenContainer.setAttribute('style', [
+        'position:absolute',
+        'top:0', 'left:0',
+        'width:794px',
+        'height:0',
+        'overflow:hidden',
+        'opacity:0',
+        'pointer-events:none',
+        'z-index:-1',
+      ].join(';'));
+      offscreenContainer.appendChild(clone);
+      document.body.appendChild(offscreenContainer);
+
+      // ── 6. Buka height agar layout terjadi, tunggu 2 RAF + 500ms ────
+      offscreenContainer.style.height = 'auto';
+      offscreenContainer.style.overflow = 'visible';
+      await new Promise<void>(res => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(res, 500))));
+
+      // ── 7. Ukur setelah layout ────────────────────────────────────────
+      const elW = Math.max(clone.scrollWidth, clone.offsetWidth, 794);
+      const elH = Math.max(clone.scrollHeight, clone.offsetHeight, 100);
+
+      if (elH < 50) throw new Error('Konten PDF kosong atau belum termuat. Coba buka halaman ini lebih dulu.');
+
+      // ── 8. Render canvas ─────────────────────────────────────────────
+      // scale:1.5 (bukan 2) untuk hemat RAM di mobile — cegah OOM crash di iOS
+      const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+      const scale = isMobile ? 1.5 : 2;
+
+      const canvas = await (window.html2canvas as any)(clone, {
+        scale,
         backgroundColor: '#ffffff',
         useCORS: true,
         allowTaint: true,
-        scrollX: 0,
-        scrollY: 0,
-        width: elW,
-        height: elH,
-        windowWidth: 794,
+        scrollX: 0, scrollY: 0,
+        width: elW, height: elH,
+        windowWidth: 794, windowHeight: elH,
+        logging: false,
+        imageTimeout: 15000,
       });
 
-      // ── 8. Build PDF multi-halaman A4 ────────────────────────────────
+      // ── 9. Build PDF multi-halaman A4 ────────────────────────────────
       const { jsPDF } = window.jspdf!;
       const pdf = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
-      const pageW = pdf.internal.pageSize.getWidth();
-      const pageH = pdf.internal.pageSize.getHeight();
-      const imgData = canvas.toDataURL('image/png');
+      const pageW = pdf.internal.pageSize.getWidth();   // 595.28 pt
+      const pageH = pdf.internal.pageSize.getHeight();  // 841.89 pt
+
       const imgW = pageW;
       const imgH = (canvas.height / canvas.width) * imgW;
 
-      let heightLeft = imgH;
-      let yPos = 0;
-      let isFirst = true;
-      while (heightLeft > 0) {
-        if (!isFirst) pdf.addPage();
-        pdf.addImage(imgData, 'PNG', 0, yPos, imgW, imgH);
-        yPos -= pageH;
-        heightLeft -= pageH;
-        isFirst = false;
+      // Potong canvas per halaman untuk preview PNG
+      const totalPages = Math.ceil(imgH / pageH);
+      const previewPages: string[] = [];
+
+      // Rasio px-canvas per pt-pdf
+      const pxPerPt = canvas.width / pageW;
+      const pageHeightPx = Math.round(pageH * pxPerPt);
+
+      for (let p = 0; p < totalPages; p++) {
+        const srcY = p * pageHeightPx;
+        const srcH = Math.min(pageHeightPx, canvas.height - srcY);
+        if (srcH <= 0) break;
+
+        // Potong slice halaman dari canvas utama
+        const pageCanvas = document.createElement('canvas');
+        pageCanvas.width = canvas.width;
+        pageCanvas.height = srcH;
+        const ctx = pageCanvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+          ctx.drawImage(canvas, 0, srcY, canvas.width, srcH, 0, 0, canvas.width, srcH);
+        }
+        previewPages.push(pageCanvas.toDataURL('image/jpeg', 0.85));
+
+        // Tambahkan ke PDF
+        const pageImgData = pageCanvas.toDataURL('image/png');
+        const sliceH = (srcH / canvas.width) * imgW;
+        if (p > 0) pdf.addPage();
+        pdf.addImage(pageImgData, 'PNG', 0, 0, imgW, sliceH);
       }
 
-      // ── 9. Tampilkan Preview Modal (bukan langsung download) ──────────
       const pdfBlob = pdf.output('blob');
-      const pdfUrl = URL.createObjectURL(pdfBlob);
-      setPdfPreviewState({ open: true, pdfUrl, filename, pdfBlob });
-      showToast('Preview siap! Cek dan unduh PDF Anda.');
+
+      // ── 10. Update preview modal dengan hasil ─────────────────────────
+      setPdfPreviewState({ open: true, previewPages, filename, pdfBlob, generating: false });
 
     } catch (err: any) {
       console.error('[generatePDFMobile]', err);
+      closePdfPreview();
       showToast('Gagal generate PDF: ' + (err?.message || 'unknown error'), 'error');
     } finally {
-      // Selalu bersihkan: hapus wrapper dan style sementara
-      if (wrapper && wrapper.parentNode) wrapper.parentNode.removeChild(wrapper);
-      const tempStyle = document.getElementById(TEMP_STYLE_ID);
-      if (tempStyle) tempStyle.remove();
+      if (offscreenContainer?.parentNode) offscreenContainer.parentNode.removeChild(offscreenContainer);
+      document.getElementById(TEMP_STYLE_ID)?.remove();
     }
   };
 
@@ -10496,12 +10519,17 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
     // Helper: true jika diakses dari perangkat mobile/tablet
     const isMobileUA = () => /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
 
+    // Helper: buat nama file format "report_november_maryam_2026"
+    const makeFilename = (type: 'report' | 'journal', name: string, month: number, year: number) => {
+      const safeName = name.replace(/[\s/\\?%*:|"<>-]/g, '_').toLowerCase();
+      const monthName = MONTHS[month - 1].toLowerCase();
+      return `${type}_${monthName}_${safeName}_${year}`;
+    };
+
     // FIX #1: handlePrintStudentReport kini memiliki deteksi mobile yang sama
     // seperti handleDownloadPDF — menggunakan generatePDFMobile di mobile.
     const handlePrintStudentReport = () => {
-      const safeName = (student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_');
-      const periodStr = `${reportPickerYear}-${String(reportPickerMonth).padStart(2, '0')}`;
-      const filename = `${safeName}_report_${periodStr}`;
+      const filename = makeFilename('report', student?.name || 'student', reportPickerMonth, reportPickerYear);
       if (isMobileUA()) {
         generatePDFMobile('report-print', filename);
         return;
@@ -10513,9 +10541,7 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
     };
 
     const handleDownloadPDF = () => {
-      const safeName = (student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_');
-      const periodStr = `${reportPickerYear}-${String(reportPickerMonth).padStart(2, '0')}`;
-      const filename = `${safeName}_report_${periodStr}`;
+      const filename = makeFilename('report', student?.name || 'student', reportPickerMonth, reportPickerYear);
       // Mobile: window.print() tidak reliable → gunakan html2canvas + jsPDF
       if (isMobileUA()) {
         generatePDFMobile('report-print', filename);
@@ -10529,9 +10555,7 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
 
     // ── JOURNAL PDF: print only #journal-print, hide everything else ──
     const handlePrintJournal = () => {
-      const safeName = (student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_');
-      const periodStr = `${reportPickerYear}-${String(reportPickerMonth).padStart(2, '0')}`;
-      const filename = `${safeName}_journal_${periodStr}`;
+      const filename = makeFilename('journal', student?.name || 'student', reportPickerMonth, reportPickerYear);
       // Mobile: window.print() tidak reliable → gunakan html2canvas + jsPDF
       if (isMobileUA()) {
         generatePDFMobile('journal-print', filename);
@@ -14247,21 +14271,24 @@ function StudentReadOnlyJournalsModule({ db, user, language = 'en', downloadPNG,
   }).reverse();
 
   // ── JOURNAL PRINT / DOWNLOAD HANDLERS ──
-  const safeName = (student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_');
+  const safeName = (student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_').toLowerCase();
   const periodStr = filterMonth === 'All'
     ? String(filterYear)
-    : `${filterYear}-${String(filterMonth).padStart(2, '0')}`;
+    : `${MONTHS[Number(filterMonth) - 1].toLowerCase()}_${filterYear}`;
+  // Format: journal_november_maryam_2026  (atau journal_2026 jika All)
+  const journalFilename = filterMonth === 'All'
+    ? `journal_${safeName}_${filterYear}`
+    : `journal_${periodStr}_${safeName}`;
 
   const handlePrintJournal = () => {
-    const filename = `${safeName}_journal_${periodStr}`;
     // Mobile: window.print() tidak reliable → gunakan html2canvas + jsPDF
     const isMobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
     if (isMobileUA && generatePDFMobile) {
-      generatePDFMobile('journal-print', filename);
+      generatePDFMobile('journal-print', journalFilename);
       return;
     }
     const originalTitle = document.title;
-    document.title = filename;
+    document.title = journalFilename;
     document.body.classList.add('print-journal-only');
     window.print();
     setTimeout(() => {
@@ -14271,11 +14298,11 @@ function StudentReadOnlyJournalsModule({ db, user, language = 'en', downloadPNG,
   };
 
   const handleDownloadJournalPNG = () => {
-    if (downloadPNG) downloadPNG('journal-print', `${safeName}_journal_${periodStr}`);
+    if (downloadPNG) downloadPNG('journal-print', journalFilename);
   };
 
   const handleShareJournal = () => {
-    if (handleShareImage) handleShareImage('journal-print', `${safeName}_journal_${periodStr}`, `Learning Journal – ${student?.name || user.name}`);
+    if (handleShareImage) handleShareImage('journal-print', journalFilename, `Learning Journal – ${student?.name || user.name}`);
   };
 
   // Period label for the print layout
@@ -14803,8 +14830,9 @@ function StudentReadOnlyReportModule({ db, user, downloadPNG, handleShareImage, 
   }
 
   const handlePrintStudentReport = () => {
-    const safeName = (student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_');
-    const filename = `${safeName}_report_${MONTHS[reportMonth-1]}_${reportYear}`;
+    const safeName = (student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_').toLowerCase();
+    const monthName = MONTHS[reportMonth - 1].toLowerCase();
+    const filename = `report_${monthName}_${safeName}_${reportYear}`;
     // Mobile: window.print() tidak reliable → gunakan html2canvas + jsPDF
     const isMobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
     if (isMobileUA && generatePDFMobile) {
