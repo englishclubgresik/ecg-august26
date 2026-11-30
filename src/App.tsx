@@ -506,6 +506,53 @@ const safeDateDisplay = (dateStr: string, locale: string, options: Intl.DateTime
   return d.toLocaleDateString(locale, options);
 };
 
+// ── PRINT REPORT PDF — SELALU LAYOUT DESKTOP (A4), TERMASUK DI HP ──
+// Di HP, layout viewport sempit (~390px) sehingga hasil PDF ikut bergaya mobile.
+// Solusi: sebelum print, viewport dipaksa selebar kertas A4 (794px), body diberi class
+// 'ecg-force-desktop-print', lalu semuanya dikembalikan setelah dialog print ditutup.
+const printReportDesktopLayout = (docTitle: string) => {
+  const originalTitle = document.title;
+  const isSmallScreen = window.innerWidth < 900;
+  let meta = document.querySelector('meta[name="viewport"]') as HTMLMetaElement | null;
+  const createdMeta = !meta;
+  const originalViewport = meta ? meta.getAttribute('content') : null;
+  let restored = false;
+
+  const restore = () => {
+    if (restored) return;
+    restored = true;
+    window.removeEventListener('afterprint', restore);
+    document.body.classList.remove('ecg-force-desktop-print');
+    document.title = originalTitle;
+    if (isSmallScreen && meta) {
+      if (createdMeta) meta.remove();
+      else if (originalViewport !== null) meta.setAttribute('content', originalViewport);
+    }
+    window.dispatchEvent(new Event('resize'));
+  };
+
+  document.title = docTitle;
+  document.body.classList.add('ecg-force-desktop-print');
+
+  if (isSmallScreen) {
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.name = 'viewport';
+      document.head.appendChild(meta);
+    }
+    meta.setAttribute('content', 'width=794, initial-scale=1');
+  }
+  // Paksa chart (Chart.js) & komponen responsif menghitung ulang ukuran sesuai layout desktop
+  window.dispatchEvent(new Event('resize'));
+
+  window.addEventListener('afterprint', restore);
+  setTimeout(() => {
+    window.print();
+    // Fallback bila browser tidak mengirim event afterprint
+    setTimeout(restore, isSmallScreen ? 60000 : 2000);
+  }, isSmallScreen ? 600 : 50);
+};
+
 const calculateDaysLeft = (targetDate, todayDate) => {
   // PERBAIKAN KRITIS: Parsing string secara eksplisit agar bebas dari pengaruh Timezone Browser
   if (!targetDate || !todayDate) return '-';
@@ -10151,38 +10198,16 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
     };
 
     const handlePrintStudentReport = () => {
-      const originalTitle = document.title;
       const safeName = (student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_');
-      document.title = `${safeName}_report`;
-      window.print();
-      setTimeout(() => { document.title = originalTitle; }, 1000);
+      printReportDesktopLayout(`${safeName}_report`);
     };
 
     const handleDownloadPDF = () => {
-      // Print-based PDF: sama kualitasnya dengan Print tapi filename sudah diset otomatis.
+      // Print-based PDF: filename otomatis, layout selalu desktop (juga di HP).
       // html2canvas tidak dipakai karena merusak font web (Inter) dan letter-spacing.
       const safeName = (student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_');
       const periodStr = `${reportPickerYear}-${String(reportPickerMonth).padStart(2, '0')}`;
-      const originalTitle = document.title;
-      document.title = `${safeName}_report_${periodStr}`;
-
-      // FIX MOBILE PDF: Paksa viewport lebar A4 sebelum print agar browser mobile
-      // tidak me-render berdasarkan lebar layar sempit (yang menyebabkan layout berbeda).
-      const metaViewport = document.querySelector('meta[name="viewport"]') as HTMLMetaElement | null;
-      const originalViewportContent = metaViewport?.content ?? '';
-      if (metaViewport) {
-        metaViewport.content = 'width=794, initial-scale=1.0';
-      }
-
-      setTimeout(() => {
-        window.print();
-        setTimeout(() => {
-          document.title = originalTitle;
-          if (metaViewport && originalViewportContent) {
-            metaViewport.content = originalViewportContent;
-          }
-        }, 1500);
-      }, 100);
+      printReportDesktopLayout(`${safeName}_report_${periodStr}`);
     };
 
     // ── JOURNAL PDF: print only #journal-print, hide everything else ──
@@ -10191,27 +10216,13 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
       const periodStr = `${reportPickerYear}-${String(reportPickerMonth).padStart(2, '0')}`;
       const originalTitle = document.title;
       document.title = `${safeName}_journal_${periodStr}`;
-
-      // FIX MOBILE PDF: Paksa viewport lebar A4 sebelum print
-      const metaViewport = document.querySelector('meta[name="viewport"]') as HTMLMetaElement | null;
-      const originalViewportContent = metaViewport?.content ?? '';
-      if (metaViewport) {
-        metaViewport.content = 'width=794, initial-scale=1.0';
-      }
-
       // Add temporary class to body so CSS can target it
       document.body.classList.add('print-journal-only');
-
+      window.print();
       setTimeout(() => {
-        window.print();
-        setTimeout(() => {
-          document.body.classList.remove('print-journal-only');
-          document.title = originalTitle;
-          if (metaViewport && originalViewportContent) {
-            metaViewport.content = originalViewportContent;
-          }
-        }, 1500);
-      }, 100);
+        document.body.classList.remove('print-journal-only');
+        document.title = originalTitle;
+      }, 1500);
     };
 
     // Pre-compute journal rows data (shared between hidden div and button logic)
@@ -13885,6 +13896,7 @@ function StudentReadOnlyJournalsModule({ db, user, language = 'en', downloadPNG,
     const a = jGroup.toLowerCase(), b = sGroup.toLowerCase();
     return a.includes(b) || b.includes(a);
   };
+  // Newest-first untuk tampilan layar (UI list)
   const myJournals = db.journals.filter(j => {
      if (!sessionMatches(j.sessionGroup, myGroup)) return false;
      if (filterMonth !== 'All') {
@@ -13892,7 +13904,10 @@ function StudentReadOnlyJournalsModule({ db, user, language = 'en', downloadPNG,
        return j.date.startsWith(prefix);
      }
      return j.date.startsWith(String(filterYear));
-  }).reverse();
+  }).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+  // Oldest-first untuk print PDF (terlama → terbaru sesuai kronologi)
+  const myJournalsPrint = [...myJournals].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
   // ── JOURNAL PRINT / DOWNLOAD HANDLERS ──
   const safeName = (student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_');
@@ -13903,25 +13918,12 @@ function StudentReadOnlyJournalsModule({ db, user, language = 'en', downloadPNG,
   const handlePrintJournal = () => {
     const originalTitle = document.title;
     document.title = `${safeName}_journal_${periodStr}`;
-
-    // FIX MOBILE PDF: Paksa viewport lebar A4 sebelum print
-    const metaViewport = document.querySelector('meta[name="viewport"]') as HTMLMetaElement | null;
-    const originalViewportContent = metaViewport?.content ?? '';
-    if (metaViewport) {
-      metaViewport.content = 'width=794, initial-scale=1.0';
-    }
-
     document.body.classList.add('print-journal-only');
+    window.print();
     setTimeout(() => {
-      window.print();
-      setTimeout(() => {
-        document.body.classList.remove('print-journal-only');
-        document.title = originalTitle;
-        if (metaViewport && originalViewportContent) {
-          metaViewport.content = originalViewportContent;
-        }
-      }, 1500);
-    }, 100);
+      document.body.classList.remove('print-journal-only');
+      document.title = originalTitle;
+    }, 1500);
   };
 
   const handleDownloadJournalPNG = () => {
@@ -13986,76 +13988,166 @@ function StudentReadOnlyJournalsModule({ db, user, language = 'en', downloadPNG,
       </Card>
 
       {/* ── HIDDEN JOURNAL PRINT DIV ──
-           Sama persis dengan pola admin di HistoryReportsModule.
-           display:none di layar; CSS print-journal-only override ke display:block saat @media print. ── */}
-      <div id="journal-print" className="font-sans text-slate-900 bg-white p-8" style={{ display: 'none' }}>
-          {/* Header */}
-          <div className="flex justify-between items-center pb-4 mb-6 border-b-2 border-blue-600">
-            <div className="flex items-center gap-4">
-              <img src={LOGO_URL} className="h-14 object-contain" alt="Logo" />
-              <div className="border-l border-slate-200 pl-4">
-                <p className="text-xs font-bold text-blue-600 uppercase tracking-widest">English Club Gresik</p>
-                <p className="text-xs text-slate-400 mt-0.5">Perumahan Taman Anggrek Blok AB 05, Kedanyang, Kebomas, Gresik</p>
-                <p className="text-xs text-slate-400">www.englishclub.my.id</p>
+           Desain sama persis dengan admin HistoryReportsModule.
+           display:none di layar; CSS print-journal-only override ke display:block saat @media print.
+           Urutan: terlama → terbaru (myJournalsPrint). ── */}
+      {(() => {
+        // Variabel bantu untuk print layout
+        const printTutorNames = Array.from(new Set(
+          myJournalsPrint.map(j => getJournalTutorName(j, db.calendar)).filter(Boolean)
+        ));
+        const printTutorDisplay = printTutorNames.length > 0 ? printTutorNames.join(' & ') : '—';
+        const printStudentSession = student ? getStudentSession(student) : '';
+        const issuedDatePrint = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+        // Batas periode dari jurnal yang ada, atau fallback ke filter
+        const datesInPrint = myJournalsPrint.map(j => j.date).filter(Boolean).sort();
+        const printPeriodStart = datesInPrint.length > 0
+          ? new Date(datesInPrint[0]).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+          : `1 ${MONTHS[Number(filterMonth) - 1] || ''} ${filterYear}`;
+        const printPeriodEnd = datesInPrint.length > 0
+          ? new Date(datesInPrint[datesInPrint.length - 1]).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+          : `${new Date(filterYear, Number(filterMonth), 0).getDate()} ${MONTHS[Number(filterMonth) - 1] || ''} ${filterYear}`;
+        const printPeriod = filterMonth === 'All'
+          ? String(filterYear)
+          : `${printPeriodStart} – ${printPeriodEnd}`;
+
+        return (
+          <div id="journal-print" className="font-sans text-slate-900 bg-white p-8" style={{ display: 'none' }}>
+            {/* Header */}
+            <div style={{ marginBottom: '16px' }}>
+              <div style={{ height: '4px', background: 'linear-gradient(to right, #1A56DB, #3B82F6, #93C5FD)', borderRadius: '999px', marginBottom: '16px' }} />
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '12px', borderBottom: '1px solid #e2e8f0' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                  <img src={LOGO_URL} style={{ height: '56px', objectFit: 'contain' }} alt="Logo" />
+                  <div style={{ borderLeft: '1px solid #e2e8f0', paddingLeft: '16px' }}>
+                    <p style={{ fontSize: '10px', fontWeight: 800, color: '#1A56DB', textTransform: 'uppercase', letterSpacing: '1px' }}>English Club Gresik</p>
+                    <p style={{ fontSize: '10px', color: '#94a3b8', marginTop: '2px' }}>Perumahan Taman Anggrek Blok AB 05, Kedanyang, Kebomas, Gresik</p>
+                    <p style={{ fontSize: '10px', color: '#94a3b8' }}>www.englishclub.my.id</p>
+                  </div>
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <p style={{ fontSize: '22px', fontWeight: 900, color: '#0f172a', textTransform: 'uppercase', lineHeight: 1 }}>Learning Journal</p>
+                  <p style={{ fontSize: '22px', fontWeight: 900, color: '#1A56DB', textTransform: 'uppercase', lineHeight: 1 }}>Session Log</p>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>
+                    <span style={{ fontSize: '10px', color: '#94a3b8', textTransform: 'uppercase' }}>Period:</span>
+                    <span style={{ fontSize: '11px', fontWeight: 600, color: '#334155' }}>{printPeriod}</span>
+                  </div>
+                </div>
               </div>
             </div>
-            <div className="text-right">
-              <h1 className="text-xl font-black text-slate-900 uppercase leading-none">Learning Journal</h1>
-              <p className="text-xs text-slate-500 mt-1">Period: {periodLabel}</p>
+
+            {/* Student Identity Strip */}
+            <div style={{ marginBottom: '16px', background: 'linear-gradient(135deg, #EFF6FF, #F8FAFC)', border: '1px solid #bfdbfe', borderRadius: '10px', padding: '12px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <p style={{ fontSize: '9px', fontWeight: 800, color: '#3B82F6', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '2px' }}>Student</p>
+                <p style={{ fontSize: '15px', fontWeight: 900, color: '#0f172a', lineHeight: 1.2 }}>{student?.name || user.name}</p>
+                <p style={{ fontSize: '10px', color: '#94a3b8', marginTop: '2px' }}>
+                  ID: <span style={{ fontWeight: 600, color: '#475569' }}>{student?.id || '-'}</span>
+                  &nbsp;·&nbsp;{student?.level || '-'} — {student?.class || '-'}
+                  &nbsp;·&nbsp;{printStudentSession}
+                </p>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                <p style={{ fontSize: '9px', fontWeight: 800, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '2px' }}>Total Sessions</p>
+                <p style={{ fontSize: '22px', fontWeight: 900, color: '#0f172a', lineHeight: 1 }}>{myJournalsPrint.length}</p>
+              </div>
             </div>
-          </div>
 
-          {/* Student Info */}
-          <div className="mb-5 p-3 bg-slate-50 border border-slate-200 rounded-lg grid grid-cols-2 gap-x-6 gap-y-1 text-xs">
-            <div><span className="text-slate-400 uppercase tracking-wide text-[10px]">Student Name</span><p className="font-bold text-slate-800">{student?.name || user.name}</p></div>
-            <div><span className="text-slate-400 uppercase tracking-wide text-[10px]">Student ID</span><p className="font-bold text-slate-800">{student?.id || '-'}</p></div>
-            <div><span className="text-slate-400 uppercase tracking-wide text-[10px]">Level</span><p className="font-bold text-slate-800">{student?.level || '-'}</p></div>
-            <div><span className="text-slate-400 uppercase tracking-wide text-[10px]">Class</span><p className="font-bold text-slate-800">{student?.class || '-'}</p></div>
-          </div>
+            {/* Section label */}
+            <p style={{ fontSize: '11px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.8px', marginBottom: '8px' }}>Learning Journal Log</p>
 
-          {/* Journal Table */}
-          {myJournals.length > 0 ? (
-            <table className="w-full border-collapse text-xs">
-              <thead>
-                <tr className="bg-blue-600 text-white">
-                  <th className="border border-blue-500 p-2 text-center w-8">No.</th>
-                  <th className="border border-blue-500 p-2 text-center w-24">Date</th>
-                  <th className="border border-blue-500 p-2 text-left">Topic</th>
-                  <th className="border border-blue-500 p-2 text-left">Activities</th>
-                  <th className="border border-blue-500 p-2 text-left">Follow-Up</th>
-                  <th className="border border-blue-500 p-2 text-center w-24">Tutor</th>
-                </tr>
-              </thead>
-              <tbody>
-                {myJournals.map((j, idx) => (
-                  <tr key={j.id} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}>
-                    <td className="border border-slate-200 p-2 text-center font-bold text-slate-500">{idx + 1}</td>
-                    <td className="border border-slate-200 p-2 text-center text-slate-700">{j.date}</td>
-                    <td className="border border-slate-200 p-2 font-semibold text-slate-800">{j.topic}</td>
-                    <td className="border border-slate-200 p-2 text-slate-700">{j.activities}</td>
-                    <td className="border border-slate-200 p-2 text-slate-500 italic">{j.followUp || '—'}</td>
-                    <td className="border border-slate-200 p-2 text-center text-slate-700">{getJournalTutorName(j, db.calendar)}</td>
+            {/* Table */}
+            {myJournalsPrint.length > 0 ? (
+              <table style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid #e2e8f0', borderRadius: '10px', overflow: 'hidden', fontSize: '10px' }}>
+                <thead>
+                  <tr style={{ background: '#EFF6FF', color: '#1E3A8A' }}>
+                    <th style={{ padding: '8px 10px', fontWeight: 600, textAlign: 'center', width: '28px', borderBottom: '1px solid #e2e8f0' }}>No</th>
+                    <th style={{ padding: '8px 10px', fontWeight: 600, width: '72px', borderBottom: '1px solid #e2e8f0' }}>Date</th>
+                    <th style={{ padding: '8px 10px', fontWeight: 600, width: '56px', borderBottom: '1px solid #e2e8f0' }}>Day</th>
+                    <th style={{ padding: '8px 10px', fontWeight: 600, width: '100px', borderBottom: '1px solid #e2e8f0' }}>Topic / Material</th>
+                    <th style={{ padding: '8px 10px', fontWeight: 600, borderBottom: '1px solid #e2e8f0' }}>Activities</th>
+                    <th style={{ padding: '8px 10px', fontWeight: 600, width: '110px', borderBottom: '1px solid #e2e8f0' }}>Follow Up / Notes</th>
+                    <th style={{ padding: '8px 10px', fontWeight: 600, textAlign: 'center', width: '64px', borderBottom: '1px solid #e2e8f0' }}>Status</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <p className="text-center text-slate-400 py-8">No journal entries for this period.</p>
-          )}
+                </thead>
+                <tbody>
+                  {myJournalsPrint.map((j, i) => {
+                    const statusVal = j.status || 'Present';
+                    const isAbsent = ['Absent', 'Sick', 'Excused'].includes(statusVal);
+                    const rowTutor = getJournalTutorName(j, db.calendar) || printTutorDisplay;
+                    return (
+                      <tr key={j.id} style={{ background: isAbsent ? '#FEF2F2' : (i % 2 === 0 ? '#ffffff' : '#FAFAFA'), borderBottom: '1px solid #e2e8f0' }}>
+                        <td style={{ padding: '7px 10px', textAlign: 'center', color: '#64748b' }}>{i + 1}</td>
+                        <td style={{ padding: '7px 10px', fontWeight: 600, color: '#0f172a', whiteSpace: 'nowrap' }}>
+                          {new Date(j.date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+                        </td>
+                        <td style={{ padding: '7px 10px', color: '#64748b' }}>{getDayName(j.date)}</td>
+                        <td style={{ padding: '7px 10px', color: isAbsent ? '#94a3b8' : '#334155', fontWeight: isAbsent ? 'normal' : 500, fontStyle: isAbsent ? 'italic' : 'normal' }}>
+                          {j.topic || '—'}
+                        </td>
+                        <td style={{ padding: '7px 10px', color: isAbsent ? '#f87171' : '#475569', fontStyle: isAbsent ? 'italic' : 'normal', lineHeight: 1.4 }}>
+                          {isAbsent ? `Student was ${statusVal.toLowerCase()} this session.` : (j.activities || '—')}
+                        </td>
+                        <td style={{ padding: '7px 10px', color: '#64748b', fontStyle: 'italic', lineHeight: 1.4 }}>
+                          {j.followUp || '—'}
+                        </td>
+                        <td style={{ padding: '7px 10px', textAlign: 'center' }}>
+                          <span style={{
+                            display: 'inline-block', padding: '2px 8px', borderRadius: '999px', fontSize: '9px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px',
+                            background: statusVal === 'Present' ? '#d1fae5' : statusVal === 'Sick' ? '#fef3c7' : statusVal === 'Excused' ? '#dbeafe' : statusVal === 'Absent' ? '#fee2e2' : '#f1f5f9',
+                            color: statusVal === 'Present' ? '#065f46' : statusVal === 'Sick' ? '#92400e' : statusVal === 'Excused' ? '#1e40af' : statusVal === 'Absent' ? '#991b1b' : '#475569',
+                          }}>{statusVal}</span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            ) : (
+              <p style={{ textAlign: 'center', color: '#94a3b8', padding: '32px 0' }}>No journal entries for this period.</p>
+            )}
 
-          {/* Footer */}
-          <div className="mt-8 pt-4 border-t border-slate-200 flex justify-between items-end text-xs text-slate-400">
-            <div>
-              <p>Generated: {new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' })}</p>
-              <p>English Club Gresik — www.englishclub.my.id</p>
+            {/* Signature */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: '24px', paddingTop: '12px', borderTop: '1px solid #e2e8f0' }}>
+              {/* Kiri: Tutor */}
+              <div style={{ textAlign: 'left' }}>
+                <p style={{ fontSize: '11px', color: '#64748b', marginBottom: '24px' }}>Gresik, {issuedDatePrint}</p>
+                <div style={{ borderTop: '2px solid #0f172a', paddingTop: '6px', display: 'inline-block', minWidth: '160px' }}>
+                  <p style={{ fontWeight: 900, color: '#0f172a', fontSize: '12px', letterSpacing: '0.3px' }}>{printTutorDisplay}</p>
+                  <p style={{ fontSize: '10px', color: '#64748b' }}>Class Tutor</p>
+                  <p style={{ fontSize: '9px', color: '#1A56DB', fontWeight: 600, marginTop: '2px' }}>English Club Gresik</p>
+                </div>
+              </div>
+              {/* Tengah: Official note */}
+              <div style={{ fontSize: '10px', color: '#94a3b8', textAlign: 'center', lineHeight: 1.6 }}>
+                <p style={{ fontWeight: 700, color: '#64748b', textTransform: 'uppercase', fontSize: '9px', letterSpacing: '0.6px' }}>Official Document</p>
+                <p>This journal log is issued by English Club Gresik</p>
+                <p>and reflects the student's learning activities</p>
+                <p>for the stated reporting period.</p>
+              </div>
+              {/* Kanan: Academic Advisor */}
+              <div style={{ textAlign: 'right' }}>
+                <p style={{ fontSize: '11px', color: '#64748b', marginBottom: '24px' }}>Gresik, {issuedDatePrint}</p>
+                <div style={{ borderTop: '2px solid #0f172a', paddingTop: '6px', display: 'inline-block', minWidth: '160px' }}>
+                  <p style={{ fontWeight: 900, color: '#0f172a', fontSize: '12px', letterSpacing: '0.3px' }}>Akhmad Akmal Rifqi</p>
+                  <p style={{ fontSize: '10px', color: '#64748b' }}>Academic Advisor</p>
+                  <p style={{ fontSize: '9px', color: '#1A56DB', fontWeight: 600, marginTop: '2px' }}>English Club Gresik</p>
+                </div>
+              </div>
             </div>
-            <div className="text-right">
-              <p className="text-[10px] text-slate-300">Student Signature</p>
-              <div className="mt-6 border-b border-slate-400 w-32 ml-auto" />
-              <p className="mt-1 font-semibold text-slate-600">{student?.name || user.name}</p>
+
+            {/* Footer */}
+            <div style={{ marginTop: '12px' }}>
+              <div style={{ height: '1px', background: 'linear-gradient(to right, #1A56DB, #3B82F6, #93C5FD)', marginBottom: '8px' }} />
+              <div style={{ fontSize: '9.5px', color: '#94a3b8', display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ fontWeight: 600, color: '#64748b' }}>English Club Gresik — Academic Division</span>
+                <span>Issued &amp; Certified by Academic Division</span>
+                <span style={{ fontWeight: 600, color: '#1A56DB' }}>www.englishclub.my.id</span>
+              </div>
             </div>
           </div>
-      </div>
+        );
+      })()}
     </div>
   )
 }
@@ -14402,31 +14494,12 @@ function StudentReadOnlyReportModule({ db, user, downloadPNG, handleShareImage, 
   }
 
   const handlePrintStudentReport = () => {
-    const originalTitle = document.title;
     const safeName = (student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_');
-    document.title = `${safeName}_report_${MONTHS[reportMonth-1]}_${reportYear}`;
-
-    // FIX MOBILE PDF: Paksa viewport lebar A4 sebelum print agar browser mobile
-    // tidak me-render berdasarkan lebar layar sempit (yang menyebabkan layout berbeda).
-    // Setelah print selesai, viewport dikembalikan ke setting asli.
-    const metaViewport = document.querySelector('meta[name="viewport"]') as HTMLMetaElement | null;
-    const originalViewportContent = metaViewport?.content ?? '';
-    if (metaViewport) {
-      metaViewport.content = 'width=794, initial-scale=1.0';
-    }
-
-    // Beri browser sedikit waktu untuk re-layout dengan viewport baru sebelum print
-    setTimeout(() => {
-      window.print();
-      setTimeout(() => {
-        document.title = originalTitle;
-        // Kembalikan viewport ke setting asli setelah dialog print muncul
-        if (metaViewport && originalViewportContent) {
-          metaViewport.content = originalViewportContent;
-        }
-      }, 1500);
-    }, 100);
+    printReportDesktopLayout(`${safeName}_report_${MONTHS[reportMonth-1]}_${reportYear}`);
   };
+
+  // Tanggal tanda tangan dikunci ke hari terakhir bulan periode (sama persis dengan admin)
+  const issuedDateDisplay = new Date(reportYear, reportMonth, 0).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 
   return (
     <div className="space-y-6">
@@ -14477,7 +14550,7 @@ function StudentReadOnlyReportModule({ db, user, downloadPNG, handleShareImage, 
                 <div className="flex items-center justify-end gap-2 mt-1.5">
                   <span className="text-[10px] text-slate-400 uppercase tracking-[0.6px]">Period:</span>
                   <span className="text-[11px] font-semibold text-slate-700">
-                    {`1 ${MONTHS[reportMonth - 1]} ${reportYear} – ${new Date(reportYear, reportMonth, 0).getDate()} ${MONTHS[reportMonth - 1]} ${reportYear}`}
+                    {safeDateDisplay(`${reportPrefix}-01`, 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} – {safeDateDisplay(`${reportPrefix}-${String(new Date(reportYear, reportMonth, 0).getDate()).padStart(2, '0')}`, 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}
                   </span>
                 </div>
               </div>
@@ -14508,9 +14581,9 @@ function StudentReadOnlyReportModule({ db, user, downloadPNG, handleShareImage, 
             </div>
 
             {/* Skill Radar Chart */}
-            <div className="md:col-span-3 print:col-span-3 bg-white border border-slate-200 rounded-[10px] p-3 shadow-sm flex flex-col items-center justify-center relative">
-               <p className="text-[11px] text-slate-400 font-bold uppercase tracking-[0.8px] absolute top-3 left-3">Skill Analytics</p>
-               <div className="w-full max-w-[110px] aspect-square mt-3">
+            <div className="md:col-span-3 print:col-span-3 bg-white border border-slate-200 rounded-[10px] p-3 shadow-sm flex flex-col items-center justify-center relative overflow-hidden">
+               <p className="text-[11px] text-slate-400 font-bold uppercase tracking-[0.8px] mb-1">Skill Analytics</p>
+               <div className="w-full max-w-[110px] aspect-square" style={{ overflow: 'visible' }}>
                    <RadarChart data={skillProgress} theme="light" />
                </div>
             </div>
@@ -14540,11 +14613,32 @@ function StudentReadOnlyReportModule({ db, user, downloadPNG, handleShareImage, 
                      <p className="text-xl font-black text-slate-900 leading-none">{assessments.length > 0 ? avgScore : '—'}</p>
                   </div>
                   {assessments.length > 0 && (
-                     <div className="bg-[#F8FAFC] border border-slate-100 rounded-lg p-1.5 flex items-center justify-between h-[30px]">
+                    <>
+                      {/* Progress bar */}
+                      <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mb-1.5">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            avgScore >= 85 ? 'bg-emerald-500' : avgScore >= 75 ? 'bg-blue-500' : 'bg-amber-400'
+                          }`}
+                          style={{ width: `${Math.min(avgScore, 100)}%` }}
+                        />
+                      </div>
+                      <div className="bg-[#F8FAFC] border border-slate-100 rounded-lg p-1.5 flex items-center justify-between h-[30px]">
                         <span className="text-[11px] text-slate-500 font-medium uppercase tracking-wide">Final Grade</span>
-                        {/* Fix #9: sortedReportAssessments[0] — record terbaru */}
-                        <span className="font-black text-base text-blue-600 leading-none">{sortedReportAssessments[0]?.grade || '—'}</span>
-                     </div>
+                        {/* Grade badge berwarna: A=hijau, B=biru, C=kuning, D/E=merah */}
+                        {(() => {
+                          const g = sortedReportAssessments[0]?.grade || '—';
+                          const gc = g === 'A' ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
+                                   : g === 'B' ? 'bg-blue-100 text-blue-700 border-blue-200'
+                                   : g === 'C' ? 'bg-amber-100 text-amber-700 border-amber-200'
+                                   : g === '—' ? 'bg-slate-100 text-slate-500 border-slate-200'
+                                   : 'bg-red-100 text-red-700 border-red-200';
+                          return (
+                            <span className={`inline-block font-black text-sm border rounded px-2 leading-tight ${gc}`}>{g}</span>
+                          );
+                        })()}
+                      </div>
+                    </>
                   )}
                </div>
             </div>
@@ -14692,7 +14786,26 @@ function StudentReadOnlyReportModule({ db, user, downloadPNG, handleShareImage, 
                                  {session.status !== '—' ? session.status : '—'}
                                </span>
                             </td>
-                            <td className="py-2.5 px-4 text-right text-slate-500 text-[10px] hidden sm:table-cell print:table-cell">{session.note}</td>
+                            <td className="py-2.5 px-4 text-right hidden sm:table-cell print:table-cell">
+                              {(() => {
+                                const rawNote = session.note || '';
+                                const scoreMatch = rawNote.match(/^(\d+)$/);
+                                if (scoreMatch) {
+                                  const sc = parseInt(scoreMatch[1], 10);
+                                  const badgeCls = sc >= 85
+                                    ? 'bg-emerald-100 text-emerald-700 border border-emerald-200'
+                                    : sc >= 75
+                                    ? 'bg-blue-100 text-blue-700 border border-blue-200'
+                                    : 'bg-amber-100 text-amber-700 border border-amber-200';
+                                  return (
+                                    <span className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black ${badgeCls}`}>
+                                      {sc}
+                                    </span>
+                                  );
+                                }
+                                return <span className="text-slate-500 text-[10px] italic">{rawNote}</span>;
+                              })()}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -14739,7 +14852,8 @@ function StudentReadOnlyReportModule({ db, user, downloadPNG, handleShareImage, 
           })()}
 
           {/* 6. SIGNATURE SECTION */}
-          <div className="flex justify-between items-end break-inside-avoid text-[11px] signature-section mb-3">
+          <div className="flex justify-between items-end break-inside-avoid text-[11px] signature-section-wrapper mt-auto pt-2">
+          <div className="flex justify-between items-end w-full signature-section mb-3">
              {/* Left: stamp/note area */}
              <div className="text-[10px] text-slate-400 space-y-1">
                <p className="font-semibold text-slate-500 uppercase tracking-[0.6px] text-[9px]">Official Document</p>
@@ -14753,19 +14867,20 @@ function StudentReadOnlyReportModule({ db, user, downloadPNG, handleShareImage, 
                  name={student.name}
                  studentId={student.id}
                  className={studentSession}
-                 date={new Date(reportYear, reportMonth, 0).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}
+                 date={issuedDateDisplay}
                />
                <p className="text-[9px] text-slate-500 text-center leading-tight font-semibold tracking-widest uppercase">Scan to Verify</p>
-               <VerifyLink name={student.name} studentId={student.id} className={studentSession} date={new Date(reportYear, reportMonth, 0).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} />
+               <VerifyLink name={student.name} studentId={student.id} className={studentSession} date={issuedDateDisplay} />
              </div>
              <div className="text-right">
-               <p className="text-slate-500 mb-6 text-[11px]">Gresik, {new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+               <p className="text-slate-500 mb-6 text-[11px]">Gresik, {issuedDateDisplay}</p>
                <div className="border-t-2 border-slate-800 pt-1.5 inline-block w-44">
                    <p className="font-black text-slate-900 tracking-wide text-[12px]">Akhmad Akmal Rifqi</p>
                    <p className="text-slate-500 text-[10px]">Academic Advisor</p>
                    <p className="text-[9px] text-blue-600 font-semibold mt-0.5">English Club Gresik</p>
                </div>
              </div>
+          </div>
           </div>
 
           {/* 7. PREMIUM FOOTER */}
@@ -17060,15 +17175,6 @@ if (typeof document !== 'undefined' && !document.getElementById('ecg-styles')) {
         -webkit-print-color-adjust: exact !important;
         print-color-adjust: exact !important;
         color: #111 !important;
-        /* FIX MOBILE PDF: Nonaktifkan auto-zoom font di browser mobile.
-           Tanpa ini, Safari/Chrome mobile memperbesar font secara otomatis
-           sehingga layout melebar dan meluber keluar halaman A4. */
-        -webkit-text-size-adjust: none !important;
-        text-size-adjust: none !important;
-        /* Force lebar A4 agar browser mobile tidak render berdasarkan viewport sempit */
-        width: 210mm !important;
-        min-width: 210mm !important;
-        max-width: 210mm !important;
       }
       #root { background: white !important; }
 
@@ -17115,15 +17221,9 @@ if (typeof document !== 'undefined' && !document.getElementById('ecg-styles')) {
         font-size: 9px !important;
         -webkit-print-color-adjust: exact !important;
         print-color-adjust: exact !important;
-        /* FIX MOBILE PDF: Nonaktifkan text autosizing per-elemen */
-        -webkit-text-size-adjust: none !important;
-        text-size-adjust: none !important;
         min-height: 0 !important;
         display: flex !important;
         flex-direction: column !important;
-        /* FIX MOBILE PDF: Transform reset agar tidak ada offset */
-        transform: none !important;
-        zoom: 1 !important;
       }
 
       /* Content wrapper fills full page height */
@@ -17222,6 +17322,16 @@ if (typeof document !== 'undefined' && !document.getElementById('ecg-styles')) {
       /* Misc */
       #report-print .signature-section { margin-top: 0.1rem !important; }
       #report-print .grid { display: grid !important; }
+      /* Paksa breakpoint desktop (md:/sm:) saat print, apa pun lebar layar/perangkat */
+      #report-print .md\\:grid-cols-12, #report-print .print\\:grid-cols-12 { grid-template-columns: repeat(12, minmax(0, 1fr)) !important; }
+      #report-print .md\\:col-span-5 { grid-column: span 5 / span 5 !important; }
+      #report-print .md\\:col-span-3 { grid-column: span 3 / span 3 !important; }
+      #report-print .md\\:col-span-4 { grid-column: span 4 / span 4 !important; }
+      #report-print .sm\\:table-cell  { display: table-cell !important; }
+      #report-print .sm\\:inline      { display: inline !important; }
+      /* Mode HP: kunci lebar kertas agar tidak ikut lebar layar sempit */
+      body.ecg-force-desktop-print #report-print { width: 100% !important; min-width: 0 !important; }
+      body.ecg-force-desktop-print { min-width: 0 !important; }
       /* QR Code verify block — jaga ukuran agar tetap scannable */
       #report-print .qr-verify-block img {
         width: 80px !important;
@@ -17251,10 +17361,6 @@ if (typeof document !== 'undefined' && !document.getElementById('ecg-styles')) {
          VISIBILITY & PAGE BREAKS
       ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
       .print-hidden, aside, header.sticky { display: none !important; }
-      /* FIX MOBILE PDF: Sembunyikan bottom nav & sticky header mobile secara eksplisit.
-         Tailwind print:hidden kadang tidak cukup spesifik di mobile browser. */
-      nav.fixed, header.fixed, header.sticky,
-      nav[class*="fixed bottom"], nav[class*="bottom-0"] { display: none !important; }
       /* Sembunyikan journal-print saat cetak report biasa */
       body:not(.print-journal-only) #journal-print { display: none !important; }
 
