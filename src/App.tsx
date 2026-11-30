@@ -10165,8 +10165,24 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
       const periodStr = `${reportPickerYear}-${String(reportPickerMonth).padStart(2, '0')}`;
       const originalTitle = document.title;
       document.title = `${safeName}_report_${periodStr}`;
-      window.print();
-      setTimeout(() => { document.title = originalTitle; }, 1500);
+
+      // FIX MOBILE PDF: Paksa viewport lebar A4 sebelum print agar browser mobile
+      // tidak me-render berdasarkan lebar layar sempit (yang menyebabkan layout berbeda).
+      const metaViewport = document.querySelector('meta[name="viewport"]') as HTMLMetaElement | null;
+      const originalViewportContent = metaViewport?.content ?? '';
+      if (metaViewport) {
+        metaViewport.content = 'width=794, initial-scale=1.0';
+      }
+
+      setTimeout(() => {
+        window.print();
+        setTimeout(() => {
+          document.title = originalTitle;
+          if (metaViewport && originalViewportContent) {
+            metaViewport.content = originalViewportContent;
+          }
+        }, 1500);
+      }, 100);
     };
 
     // ── JOURNAL PDF: print only #journal-print, hide everything else ──
@@ -10175,13 +10191,27 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
       const periodStr = `${reportPickerYear}-${String(reportPickerMonth).padStart(2, '0')}`;
       const originalTitle = document.title;
       document.title = `${safeName}_journal_${periodStr}`;
+
+      // FIX MOBILE PDF: Paksa viewport lebar A4 sebelum print
+      const metaViewport = document.querySelector('meta[name="viewport"]') as HTMLMetaElement | null;
+      const originalViewportContent = metaViewport?.content ?? '';
+      if (metaViewport) {
+        metaViewport.content = 'width=794, initial-scale=1.0';
+      }
+
       // Add temporary class to body so CSS can target it
       document.body.classList.add('print-journal-only');
-      window.print();
+
       setTimeout(() => {
-        document.body.classList.remove('print-journal-only');
-        document.title = originalTitle;
-      }, 1500);
+        window.print();
+        setTimeout(() => {
+          document.body.classList.remove('print-journal-only');
+          document.title = originalTitle;
+          if (metaViewport && originalViewportContent) {
+            metaViewport.content = originalViewportContent;
+          }
+        }, 1500);
+      }, 100);
     };
 
     // Pre-compute journal rows data (shared between hidden div and button logic)
@@ -13873,12 +13903,25 @@ function StudentReadOnlyJournalsModule({ db, user, language = 'en', downloadPNG,
   const handlePrintJournal = () => {
     const originalTitle = document.title;
     document.title = `${safeName}_journal_${periodStr}`;
+
+    // FIX MOBILE PDF: Paksa viewport lebar A4 sebelum print
+    const metaViewport = document.querySelector('meta[name="viewport"]') as HTMLMetaElement | null;
+    const originalViewportContent = metaViewport?.content ?? '';
+    if (metaViewport) {
+      metaViewport.content = 'width=794, initial-scale=1.0';
+    }
+
     document.body.classList.add('print-journal-only');
-    window.print();
     setTimeout(() => {
-      document.body.classList.remove('print-journal-only');
-      document.title = originalTitle;
-    }, 1500);
+      window.print();
+      setTimeout(() => {
+        document.body.classList.remove('print-journal-only');
+        document.title = originalTitle;
+        if (metaViewport && originalViewportContent) {
+          metaViewport.content = originalViewportContent;
+        }
+      }, 1500);
+    }, 100);
   };
 
   const handleDownloadJournalPNG = () => {
@@ -14362,8 +14405,27 @@ function StudentReadOnlyReportModule({ db, user, downloadPNG, handleShareImage, 
     const originalTitle = document.title;
     const safeName = (student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_');
     document.title = `${safeName}_report_${MONTHS[reportMonth-1]}_${reportYear}`;
-    window.print();
-    setTimeout(() => { document.title = originalTitle; }, 1000);
+
+    // FIX MOBILE PDF: Paksa viewport lebar A4 sebelum print agar browser mobile
+    // tidak me-render berdasarkan lebar layar sempit (yang menyebabkan layout berbeda).
+    // Setelah print selesai, viewport dikembalikan ke setting asli.
+    const metaViewport = document.querySelector('meta[name="viewport"]') as HTMLMetaElement | null;
+    const originalViewportContent = metaViewport?.content ?? '';
+    if (metaViewport) {
+      metaViewport.content = 'width=794, initial-scale=1.0';
+    }
+
+    // Beri browser sedikit waktu untuk re-layout dengan viewport baru sebelum print
+    setTimeout(() => {
+      window.print();
+      setTimeout(() => {
+        document.title = originalTitle;
+        // Kembalikan viewport ke setting asli setelah dialog print muncul
+        if (metaViewport && originalViewportContent) {
+          metaViewport.content = originalViewportContent;
+        }
+      }, 1500);
+    }, 100);
   };
 
   return (
@@ -16998,6 +17060,15 @@ if (typeof document !== 'undefined' && !document.getElementById('ecg-styles')) {
         -webkit-print-color-adjust: exact !important;
         print-color-adjust: exact !important;
         color: #111 !important;
+        /* FIX MOBILE PDF: Nonaktifkan auto-zoom font di browser mobile.
+           Tanpa ini, Safari/Chrome mobile memperbesar font secara otomatis
+           sehingga layout melebar dan meluber keluar halaman A4. */
+        -webkit-text-size-adjust: none !important;
+        text-size-adjust: none !important;
+        /* Force lebar A4 agar browser mobile tidak render berdasarkan viewport sempit */
+        width: 210mm !important;
+        min-width: 210mm !important;
+        max-width: 210mm !important;
       }
       #root { background: white !important; }
 
@@ -17044,9 +17115,15 @@ if (typeof document !== 'undefined' && !document.getElementById('ecg-styles')) {
         font-size: 9px !important;
         -webkit-print-color-adjust: exact !important;
         print-color-adjust: exact !important;
+        /* FIX MOBILE PDF: Nonaktifkan text autosizing per-elemen */
+        -webkit-text-size-adjust: none !important;
+        text-size-adjust: none !important;
         min-height: 0 !important;
         display: flex !important;
         flex-direction: column !important;
+        /* FIX MOBILE PDF: Transform reset agar tidak ada offset */
+        transform: none !important;
+        zoom: 1 !important;
       }
 
       /* Content wrapper fills full page height */
@@ -17174,6 +17251,10 @@ if (typeof document !== 'undefined' && !document.getElementById('ecg-styles')) {
          VISIBILITY & PAGE BREAKS
       ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
       .print-hidden, aside, header.sticky { display: none !important; }
+      /* FIX MOBILE PDF: Sembunyikan bottom nav & sticky header mobile secara eksplisit.
+         Tailwind print:hidden kadang tidak cukup spesifik di mobile browser. */
+      nav.fixed, header.fixed, header.sticky,
+      nav[class*="fixed bottom"], nav[class*="bottom-0"] { display: none !important; }
       /* Sembunyikan journal-print saat cetak report biasa */
       body:not(.print-journal-only) #journal-print { display: none !important; }
 
