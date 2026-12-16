@@ -4739,6 +4739,58 @@ function MainApp() {
     });
   };
 
+  // Hapus massal siswa INACTIVE: aturan sama dengan cascadeDeleteStudent,
+  // tetapi cukup satu kali konfirmasi.
+  const cascadeDeleteStudentsBulk = (studentIds: string[], onDone?: () => void) => {
+    const requested = new Set(studentIds);
+    // Pengaman: hanya siswa berstatus Inactive yang boleh ikut terhapus.
+    const targets = (db.students || []).filter((s: any) => requested.has(s.id) && s.status === 'Inactive');
+    if (targets.length === 0) return;
+
+    const targetIds = new Set(targets.map((s: any) => s.id));
+    const isChild = (r: any) => targetIds.has(String(r.studentId ?? '').replace(/^'/, '').trim());
+    const childAtt = (db.studentAttendance || []).filter(isChild);
+    const childPay = (db.payments || []).filter(isChild);
+    const childAss = (db.assessments || []).filter(isChild);
+
+    const names = targets.slice(0, 5).map((s: any) => s.name).join(', ')
+      + (targets.length > 5 ? `, dan ${targets.length - 5} lainnya` : '');
+    const confirmMsg = `Hapus ${targets.length} siswa inactive (${names})?\n\n` +
+      `  • ${childAtt.length} data absensi\n` +
+      `  • ${childPay.length} data pembayaran\n` +
+      `  • ${childAss.length} data penilaian\n\n` +
+      `Data siswa masuk Recycle Bin. Data terkait dihapus permanen.`;
+
+    requestConfirm('Hapus Siswa Inactive', confirmMsg, () => {
+      targets.forEach((s: any) => pendingDeletionsRef.current.push({ collection: 'students', id: s.id }));
+      childAtt.forEach((r: any) => r.id && pendingDeletionsRef.current.push({ collection: 'studentAttendance', id: r.id }));
+      childPay.forEach((r: any) => r.id && pendingDeletionsRef.current.push({ collection: 'payments', id: r.id }));
+      childAss.forEach((r: any) => r.id && pendingDeletionsRef.current.push({ collection: 'assessments', id: r.id }));
+
+      const attIds = new Set(childAtt.map((r: any) => r.id));
+      const payIds = new Set(childPay.map((r: any) => r.id));
+      const assIds = new Set(childAss.map((r: any) => r.id));
+      const stamp = Date.now();
+      const deletedAt = getLocalTimestamp();
+      const binItems = targets.map((student: any, i: number) => {
+        const binId = `BIN-${stamp}-${i}`;
+        return { id: binId, binId, originalCollection: 'students', deletedAt, data: student };
+      });
+
+      setDb((prev: any) => ({
+        ...prev,
+        students:          prev.students.filter((s: any) => !targetIds.has(s.id)),
+        studentAttendance: prev.studentAttendance.filter((r: any) => !attIds.has(r.id)),
+        payments:          prev.payments.filter((r: any) => !payIds.has(r.id)),
+        assessments:       prev.assessments.filter((r: any) => !assIds.has(r.id)),
+        recycleBin:        [...(prev.recycleBin || []), ...binItems],
+      }));
+
+      showToast(`${targets.length} siswa inactive dipindah ke Recycle Bin.`, 'warning');
+      onDone?.();
+    });
+  };
+
   const cascadeDeleteTutor = (tutorId: string, tutorName: string) => {
     const childAtt  = (db.tutorAttendance || []).filter((r: any) =>
       String(r.tutorId ?? '').replace(/^'/, '').trim() === tutorId);
@@ -5481,7 +5533,7 @@ function MainApp() {
       case 'dashboard':
         return <Dashboard db={db} setDb={setDb} user={currentUser} setActiveTab={setActiveTab} isCloudConnected={isCloudConnected} language={language} showToast={showToast} />;
       case 'students':
-        return <StudentsModule db={db} setDb={setDb} generateId={generateId} showToast={showToast} softDelete={softDelete} cascadeDeleteStudent={cascadeDeleteStudent} user={currentUser} />;
+        return <StudentsModule db={db} setDb={setDb} generateId={generateId} showToast={showToast} softDelete={softDelete} cascadeDeleteStudent={cascadeDeleteStudent} cascadeDeleteStudentsBulk={cascadeDeleteStudentsBulk} user={currentUser} />;
       case 'tutors':
         return <TutorsModule db={db} setDb={setDb} generateId={generateId} showToast={showToast} softDelete={softDelete} cascadeDeleteTutor={cascadeDeleteTutor} />;
       case 'student_attendance':
@@ -5918,7 +5970,7 @@ export default function App() {
   );
 }
 
-function StudentsModule({ db, setDb, generateId, showToast, softDelete, cascadeDeleteStudent, user }) {
+function StudentsModule({ db, setDb, generateId, showToast, softDelete, cascadeDeleteStudent, cascadeDeleteStudentsBulk, user }) {
   const validLevelsForTutor = user?.role === 'tutor' 
     ? LEVELS.filter(lvl => (CLASS_MAPPING[lvl] || []).some(cls => parseSessions(user.teachingSession).includes(getSessionGroup(cls))))
     : LEVELS;
@@ -5933,6 +5985,12 @@ function StudentsModule({ db, setDb, generateId, showToast, softDelete, cascadeD
   const [filterSession, setFilterSession] = useState('');
   const [filterClass, setFilterClass] = useState('');
   const [filterPaymentPlan, setFilterPaymentPlan] = useState('');
+  const [filterStatus, setFilterStatus] = useState<'' | 'Active' | 'Inactive'>('');
+  const [statusSort, setStatusSort] = useState<'' | 'Active' | 'Inactive'>('');
+  const [selectedInactive, setSelectedInactive] = useState<Set<string>>(new Set());
+  const canBulkDelete = !user || user.role === 'admin';
+  const [showFilters, setShowFilters] = useState(false);
+  const activeFilterCount = [filterLevel, filterClass, filterSession, filterPaymentPlan].filter(Boolean).length;
 
   const [rowsPerPage, setRowsPerPage] = useState<number | string>(10);
   const [currentPage, setCurrentPage] = useState(1);
@@ -5966,7 +6024,7 @@ function StudentsModule({ db, setDb, generateId, showToast, softDelete, cascadeD
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [debouncedSearchTerm, filterLevel, filterSession, filterClass, filterPaymentPlan, rowsPerPage]);
+  }, [debouncedSearchTerm, filterLevel, filterSession, filterClass, filterPaymentPlan, filterStatus, statusSort, rowsPerPage]);
 
   const handleSave = (e) => {
     e.preventDefault();
@@ -5991,7 +6049,7 @@ function StudentsModule({ db, setDb, generateId, showToast, softDelete, cascadeD
     setIsAdding(false);
   };
 
-  const filtered = sortStudentsLogically(db.students.filter((s) => {
+  const baseFiltered = sortStudentsLogically(db.students.filter((s) => {
     const matchSearch = (s.name || '').toLowerCase().includes((debouncedSearchTerm || '').toLowerCase());
     const matchLevel = filterLevel ? s.level === filterLevel : true;
     const matchClass = filterClass ? s.class === filterClass : true;
@@ -6003,11 +6061,39 @@ function StudentsModule({ db, setDb, generateId, showToast, softDelete, cascadeD
     return matchSearch && matchLevel && matchClass && matchSessionFilter && matchTutor && matchPlan;
   }));
 
+  const statusCounts = {
+    all: baseFiltered.length,
+    Active: baseFiltered.filter(s => s.status === 'Active').length,
+    Inactive: baseFiltered.filter(s => s.status === 'Inactive').length,
+  };
+  const byStatus = filterStatus ? baseFiltered.filter(s => s.status === filterStatus) : baseFiltered;
+  // Sort stabil: di dalam tiap status, urutan Level → Class → Nama tetap dipertahankan.
+  const filtered = statusSort
+    ? [...byStatus].sort((a, b) => Number(b.status === statusSort) - Number(a.status === statusSort))
+    : byStatus;
+
+  // Hanya siswa inactive yang sedang tampil di hasil filter yang bisa dipilih / dihapus.
+  const inactiveIds: string[] = filtered.filter(s => s.status === 'Inactive').map(s => s.id);
+  const selectedIds = inactiveIds.filter(id => selectedInactive.has(id));
+  const allInactiveSelected = inactiveIds.length > 0 && selectedIds.length === inactiveIds.length;
+  const toggleSelected = (id: string) => setSelectedInactive(prev => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const toggleAllInactive = () => setSelectedInactive(allInactiveSelected ? new Set() : new Set(inactiveIds));
+  const clearSelection = () => setSelectedInactive(new Set());
+
   const isAll = rowsPerPage === 'All';
   const rowsNum = isAll ? filtered.length : Number(rowsPerPage);
   const totalPages = isAll ? 1 : Math.ceil(filtered.length / (rowsNum || 1));
   const paginatedData = isAll ? filtered : filtered.slice((currentPage - 1) * rowsNum, currentPage * rowsNum);
   const startIndex = isAll ? 0 : (currentPage - 1) * rowsNum;
+
+  // Setelah hapus massal, jangan tertinggal di halaman yang sudah kosong.
+  useEffect(() => {
+    if (totalPages > 0 && currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
 
   return (
     <div className="space-y-6">
@@ -6185,8 +6271,14 @@ function StudentsModule({ db, setDb, generateId, showToast, softDelete, cascadeD
               onChange={(e) => setSearchTerm(e.target.value)}
             />
           </div>
+          {/* Di HP, dropdown disembunyikan di balik tombol Filter */}
+          <button type="button" aria-expanded={showFilters} onClick={() => setShowFilters(v => !v)}
+            className="sm:hidden w-full flex items-center justify-center gap-2 min-h-[44px] rounded-lg bg-[#151B26] border border-gray-700 text-sm font-semibold text-gray-300">
+            <Filter size={16} />
+            {showFilters ? 'Tutup Filter' : 'Filter'}{activeFilterCount > 0 && ` (${activeFilterCount})`}
+          </button>
           {/* Row 2: 4 filter dropdowns evenly distributed */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className={`${showFilters ? 'grid' : 'hidden'} sm:grid grid-cols-2 lg:grid-cols-4 gap-3`}>
             <select className="w-full bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2.5 text-white focus:outline-none focus:border-[#00D4FF] transition-all text-sm" value={filterLevel} onChange={(e) => { setFilterLevel(e.target.value); setFilterClass(''); }}>
               <option value="">All Levels</option>
               {validLevelsForTutor.map((l) => <option key={l} value={l}>{l}</option>)}
@@ -6223,6 +6315,36 @@ function StudentsModule({ db, setDb, generateId, showToast, softDelete, cascadeD
               <option value="Free">Free</option>
             </select>
           </div>
+          {/* Row 3: filter & urutan status */}
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="grid grid-cols-3 gap-1 p-1 bg-[#151B26] border border-gray-700 rounded-lg" role="group" aria-label="Filter status siswa">
+              {([['', 'Semua', statusCounts.all], ['Active', 'Active', statusCounts.Active], ['Inactive', 'Inactive', statusCounts.Inactive]] as const).map(([value, label, count]) => (
+                <button key={label} type="button" aria-pressed={filterStatus === value} onClick={() => setFilterStatus(value)}
+                  className={`px-3 py-2 rounded-md text-sm font-semibold transition-colors ${filterStatus === value ? 'bg-[#00D4FF] text-[#0B0F19]' : 'text-gray-400 hover:text-white hover:bg-gray-800'}`}>
+                  {label} ({count})
+                </button>
+              ))}
+            </div>
+            <select aria-label="Urutkan berdasarkan status" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2.5 text-white focus:outline-none focus:border-[#00D4FF] text-sm" value={statusSort} onChange={(e) => setStatusSort(e.target.value as '' | 'Active' | 'Inactive')}>
+              <option value="">Urutan: Level & Nama</option>
+              <option value="Active">Urutan: Active dulu</option>
+              <option value="Inactive">Urutan: Inactive dulu</option>
+            </select>
+          </div>
+          {/* Row 4: pilih semua (khusus admin). "Hapus Semua" hanya di tab Inactive. */}
+          {canBulkDelete && inactiveIds.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="flex items-center gap-3 text-sm text-gray-300 cursor-pointer min-h-[44px]">
+                <input type="checkbox" className="w-4 h-4 accent-red-500" checked={allInactiveSelected}
+                  ref={(el) => { if (el) el.indeterminate = selectedIds.length > 0 && !allInactiveSelected; }}
+                  onChange={toggleAllInactive} />
+                Pilih semua siswa inactive ({inactiveIds.length})
+              </label>
+              {filterStatus === 'Inactive' && (
+                <Button variant="danger" icon={Trash} onClick={() => cascadeDeleteStudentsBulk(inactiveIds, clearSelection)}>Hapus Semua Inactive ({inactiveIds.length})</Button>
+              )}
+            </div>
+          )}
         </div>
         {/* ── MOBILE CARD LIST (< sm) ── */}
         <div className="sm:hidden divide-y divide-gray-800">
@@ -6236,6 +6358,9 @@ function StudentsModule({ db, setDb, generateId, showToast, softDelete, cascadeD
                 {/* Row 1: number + name + status */}
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
+                    {canBulkDelete && s.status === 'Inactive' && (
+                      <input type="checkbox" className="shrink-0 w-5 h-5 accent-red-500" aria-label={`Pilih ${s.name}`} checked={selectedInactive.has(s.id)} onChange={() => toggleSelected(s.id)} />
+                    )}
                     <span className="shrink-0 inline-flex items-center justify-center w-7 h-7 rounded-full bg-[#00D4FF]/10 border border-[#00D4FF]/20 text-[11px] font-black text-[#00D4FF]">{String(startIndex + index + 1).padStart(2,'0')}</span>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1">
@@ -6286,11 +6411,16 @@ function StudentsModule({ db, setDb, generateId, showToast, softDelete, cascadeD
         <div className="hidden sm:block overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="bg-[#0B0F19] border-b border-gray-800 text-gray-400 uppercase tracking-wider text-[11px] font-bold">
-            <tr><th className="p-4 text-center w-12 text-gray-400">No.</th><th className="p-4">ID</th><th className="p-4">Name</th><th className="p-4">Level</th><th className="p-4">Class & Plan</th><th className="p-4 text-center">Attended<br/><span className="text-[10px] font-normal text-gray-500 normal-case tracking-normal">This Month</span></th><th className="p-4">WhatsApp</th><th className="p-4 text-center">Status</th>{(!user || user.role === 'admin' || user.role === 'tutor') && <th className="p-4 text-center">Actions</th>}</tr>
+            <tr>{canBulkDelete && <th className="p-4 w-10"><span className="sr-only">Pilih</span></th>}<th className="p-4 text-center w-12 text-gray-400">No.</th><th className="p-4">ID</th><th className="p-4">Name</th><th className="p-4">Level</th><th className="p-4">Class & Plan</th><th className="p-4 text-center">Attended<br/><span className="text-[10px] font-normal text-gray-500 normal-case tracking-normal">This Month</span></th><th className="p-4">WhatsApp</th><th className="p-4 text-center"><button type="button" className="uppercase font-bold tracking-wider hover:text-white" title="Urutkan status" onClick={() => setStatusSort(v => v === '' ? 'Active' : v === 'Active' ? 'Inactive' : '')}>Status {statusSort === 'Active' ? '▲' : statusSort === 'Inactive' ? '▼' : '↕'}</button></th>{(!user || user.role === 'admin' || user.role === 'tutor') && <th className="p-4 text-center">Actions</th>}</tr>
           </thead>
           <tbody className="divide-y divide-gray-800">
             {paginatedData.map((s, index) => (
-              <tr key={s.id} className="hover:bg-[#0B0F19]">
+              <tr key={s.id} className={`hover:bg-[#0B0F19] ${canBulkDelete && s.status === 'Inactive' && selectedInactive.has(s.id) ? 'bg-red-500/5' : ''}`}>
+                {canBulkDelete && (
+                  <td className="p-4 text-center">
+                    {s.status === 'Inactive' && <input type="checkbox" className="w-4 h-4 accent-red-500" aria-label={`Pilih ${s.name}`} checked={selectedInactive.has(s.id)} onChange={() => toggleSelected(s.id)} />}
+                  </td>
+                )}
                 <td className="p-4 text-center text-gray-500 font-medium">{startIndex + index + 1}</td>
                 <td className="p-4 font-mono text-gray-400">{s.id}</td>
                 <td className="p-4 text-white font-medium">
@@ -6334,7 +6464,7 @@ function StudentsModule({ db, setDb, generateId, showToast, softDelete, cascadeD
               </tr>
             ))}
             {paginatedData.length === 0 && (
-               <tr><td colSpan={9}><EmptyState icon={Users} title="No students found" description="Try adjusting your search or filter criteria." /></td></tr>
+               <tr><td colSpan={10}><EmptyState icon={Users} title="No students found" description="Try adjusting your search or filter criteria." /></td></tr>
             )}
           </tbody>
         </table>
@@ -6365,6 +6495,16 @@ function StudentsModule({ db, setDb, generateId, showToast, softDelete, cascadeD
            )}
         </div>
       </Card>
+      {/* Bar aksi: muncul hanya saat ada siswa dicentang, menempel di bawah layar */}
+      {canBulkDelete && selectedIds.length > 0 && (
+        <div className="sticky bottom-3 z-30 flex items-center justify-between gap-3 p-3 rounded-xl border border-red-500/40 bg-[#151B26] shadow-2xl">
+          <span className="text-sm font-semibold text-white" aria-live="polite">{selectedIds.length} siswa dipilih</span>
+          <div className="flex gap-2">
+            <Button variant="secondary" onClick={clearSelection}>Batal</Button>
+            <Button variant="danger" icon={Trash2} onClick={() => cascadeDeleteStudentsBulk(selectedIds, clearSelection)}>Hapus</Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -8640,15 +8780,43 @@ function BillingRecapModule({ db, setDb, showToast, language = 'en', downloadPNG
   };
   // ─────────────────────────────────────────────────────────────────────────
 
+  // FIX INACTIVE STUDENT BILLING: Siswa yang statusnya Inactive tidak boleh terus
+  // ditagih untuk bulan-bulan setelah aktivitas terakhir mereka (absensi/pembayaran
+  // terakhir). Tanpa ini, siswa inactive tetap dianggap "Belum Bayar" untuk bulan
+  // berjalan karena target dihitung dari jadwal kalender sesi, bukan dari histori
+  // aktivitas siswa itu sendiri. Helper ini mengembalikan batas akhir bulan efektif
+  // untuk perhitungan tagihan: cutoff (bulan yang dipilih admin) untuk siswa Active,
+  // atau bulan aktivitas terakhir (mana yang lebih awal) untuk siswa Inactive.
+  const getEffectiveEndMonth = (student) => {
+    let endY = cutoffYear, endM = cutoffMonth;
+    if (student.status !== 'Active') {
+      const allActivityDates = [
+        ...(db.studentAttendance || []).filter(a => a.studentId === student.id).map(a => a.date),
+        ...(db.payments || []).filter(p => String(p.studentId) === String(student.id)).map(p =>
+          p.date || (p.year && p.month ? `${p.year}-${String(p.month).padStart(2,'0')}-01` : null)
+        ).filter(Boolean),
+      ].filter(Boolean).sort();
+      if (allActivityDates.length > 0) {
+        const lastParts = allActivityDates[allActivityDates.length - 1].split('-');
+        const lastY = Number(lastParts[0]), lastM = Number(lastParts[1]);
+        if (lastY < endY || (lastY === endY && lastM < endM)) {
+          endY = lastY; endM = lastM;
+        }
+      }
+    }
+    return { yr: endY, mo: endM };
+  };
+
   // Helper: same as getMonthRange but doesn't depend on useCallback closures
   const getMonthRangeForStudent = (student) => {
+    const endBound = getEffectiveEndMonth(student);
     if (student.billingStartMonth) {
       const _p = student.billingStartMonth.split('-');
       const [bY, bM] = [Number(_p[0]), Number(_p[1])];
       if (bY && bM) {
         const months = [];
         let y = bY, m = bM;
-        while (y < cutoffYear || (y === cutoffYear && m <= cutoffMonth)) {
+        while (y < endBound.yr || (y === endBound.yr && m <= endBound.mo)) {
           months.push({ yr: y, mo: m });
           m++; if (m > 12) { m = 1; y++; }
         }
@@ -8661,14 +8829,14 @@ function BillingRecapModule({ db, setDb, showToast, language = 'en', downloadPNG
         p.date || (p.year && p.month ? `${p.year}-${String(p.month).padStart(2,'0')}-01` : null)
       ).filter(Boolean),
     ].filter(Boolean).sort();
-    let startY = cutoffYear, startM = cutoffMonth;
+    let startY = endBound.yr, startM = endBound.mo;
     if (allDates.length > 0) {
       const parts = allDates[0].split('-');
       if (parts.length >= 2) { startY = Number(parts[0]); startM = Number(parts[1]); }
     }
     const months = [];
     let y = startY, m = startM;
-    while (y < cutoffYear || (y === cutoffYear && m <= cutoffMonth)) {
+    while (y < endBound.yr || (y === endBound.yr && m <= endBound.mo)) {
       months.push({ yr: y, mo: m });
       m++; if (m > 12) { m = 1; y++; }
     }
@@ -8740,6 +8908,10 @@ function BillingRecapModule({ db, setDb, showToast, language = 'en', downloadPNG
   }, [db.payments]);
 
   const getMonthRange = (student) => {
+    // FIX INACTIVE STUDENT BILLING: batas akhir bulan mengikuti cutoff admin untuk
+    // siswa Active, tapi dibatasi ke bulan aktivitas terakhir (absensi/pembayaran)
+    // untuk siswa Inactive, agar mereka tidak terus "tertagih" setelah berhenti.
+    const endBound = getEffectiveEndMonth(student);
     // Prioritas 1: billingStartMonth yang diisi admin di form siswa (YYYY-MM atau YYYY-MM-DD)
     if (student.billingStartMonth) {
       const _bParts = student.billingStartMonth.split('-');
@@ -8747,8 +8919,7 @@ function BillingRecapModule({ db, setDb, showToast, language = 'en', downloadPNG
       if (bY && bM) {
         const months = [];
         let y = bY, m = bM;
-        // Gunakan cutoffYear/cutoffMonth sebagai batas akhir (bukan currentYear/currentMonth)
-        while (y < cutoffYear || (y === cutoffYear && m <= cutoffMonth)) {
+        while (y < endBound.yr || (y === endBound.yr && m <= endBound.mo)) {
           months.push({ yr: y, mo: m });
           m++; if (m > 12) { m = 1; y++; }
         }
@@ -8763,7 +8934,7 @@ function BillingRecapModule({ db, setDb, showToast, language = 'en', downloadPNG
         p.date || (p.year && p.month ? `${p.year}-${String(p.month).padStart(2,'0')}-01` : null)
       ).filter(Boolean),
     ].filter(Boolean).sort();
-    let startY = cutoffYear, startM = cutoffMonth;
+    let startY = endBound.yr, startM = endBound.mo;
     if (allDates.length > 0) {
       const earliest = allDates[0];
       const parts = earliest.split('-');
@@ -8771,8 +8942,7 @@ function BillingRecapModule({ db, setDb, showToast, language = 'en', downloadPNG
     }
     const months = [];
     let y = startY, m = startM;
-    // Gunakan cutoffYear/cutoffMonth sebagai batas akhir
-    while (y < cutoffYear || (y === cutoffYear && m <= cutoffMonth)) {
+    while (y < endBound.yr || (y === endBound.yr && m <= endBound.mo)) {
       months.push({ yr: y, mo: m });
       m++; if (m > 12) { m = 1; y++; }
     }
