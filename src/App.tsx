@@ -1367,6 +1367,87 @@ function ForcePasswordChangeScreen({ user, db, setDb, setCurrentUser, showToast,
   );
 }
 
+// Aset & gaya halaman login (dari mockup)
+const LOGIN_BG = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNDgxIiBoZWlnaHQ9IjE0ODQiIHZpZXdCb3g9IjAgMCAyNDgxIDE0ODQiIHByZXNlcnZlQXNwZWN0UmF0aW89Im5vbmUiPgo8ZGVmcz4KPGxpbmVhckdyYWRpZW50IGlkPSJvIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agc3RvcC1jb2xvcj0iIzBiNTJiOCIvPjxzdG9wIG9mZnNldD0iLjU1IiBzdG9wLWNvbG9yPSIjMDkzYThlIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMDQxMjMwIi8+PC9saW5lYXJHcmFkaWVudD4KPGxpbmVhckdyYWRpZW50IGlkPSJjIiB4MT0iMCIgeTE9IjEiIHgyPSIxIiB5Mj0iMCI+PHN0b3Agc3RvcC1jb2xvcj0iIzA2Mjg2OCIvPjxzdG9wIG9mZnNldD0iLjUiIHN0b3AtY29sb3I9IiMwOTQwOWMiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMwZDU4YzIiLz48L2xpbmVhckdyYWRpZW50Pgo8bGluZWFyR3JhZGllbnQgaWQ9InMiIHgxPSIwIiB5MT0iMCIgeDI9IjAiIHkyPSIxIj48c3RvcCBzdG9wLWNvbG9yPSIjMzVkNmZmIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMDA3N2U2Ii8+PC9saW5lYXJHcmFkaWVudD4KPGxpbmVhckdyYWRpZW50IGlkPSJzMiIgeDE9IjEiIHkxPSIwIiB4Mj0iMCIgeTI9IjEiPjxzdG9wIHN0b3AtY29sb3I9IiMyZmM5ZmMiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMwNTY4YzQiLz48L2xpbmVhckdyYWRpZW50Pgo8ZmlsdGVyIGlkPSJiIiB4PSItMjAlIiB5PSItMjAlIiB3aWR0aD0iMTQwJSIgaGVpZ2h0PSIxNDAlIj48ZmVHYXVzc2lhbkJsdXIgc3RkRGV2aWF0aW9uPSIzMCIvPjwvZmlsdGVyPgo8ZmlsdGVyIGlkPSJmIiB4PSItMjAlIiB5PSItMzAwJSIgd2lkdGg9IjE0MCUiIGhlaWdodD0iNzAwJSI+PGZlR2F1c3NpYW5CbHVyIHN0ZERldmlhdGlvbj0iNyIvPjwvZmlsdGVyPgo8Y2xpcFBhdGggaWQ9ImsiPjxyZWN0IHg9IjMxOCIgeT0iMTkyIiB3aWR0aD0iMTg2NSIgaGVpZ2h0PSIxMTA4Ii8+PC9jbGlwUGF0aD4KPC9kZWZzPgo8cmVjdCB3aWR0aD0iMjQ4MSIgaGVpZ2h0PSIxNDg0IiBmaWxsPSJ1cmwoI28pIi8+CjxyZWN0IHg9IjMyMiIgeT0iMjA2IiB3aWR0aD0iMTg3NSIgaGVpZ2h0PSIxMTIwIiBmaWxsPSIjMDIwZTJjIiBvcGFjaXR5PSIuNTUiIGZpbHRlcj0idXJsKCNiKSIvPgo8cmVjdCB4PSIzMTgiIHk9IjE5MiIgd2lkdGg9IjE4NjUiIGhlaWdodD0iMTEwOCIgZmlsbD0idXJsKCNjKSIvPgo8ZyBvcGFjaXR5PSIuNzQiPjxnIGZpbGw9IiNjZmUwZjAiIHN0cm9rZT0iI2NmZTBmMCIgc3Ryb2tlLXdpZHRoPSIyNDIiPjxwYXRoIGQ9Ik00MzcgNzIwTC0xMjYzIDI0MjAiLz48Y2lyY2xlIGN4PSI0MzciIGN5PSI3MjAiIHI9IjEyMSIgc3Ryb2tlPSJub25lIi8+PHBhdGggZD0iTTc3MyA3MjBMLTkyNyAyNDIwIi8+PGNpcmNsZSBjeD0iNzczIiBjeT0iNzIwIiByPSIxMjEiIHN0cm9rZT0ibm9uZSIvPjxwYXRoIGQ9Ik05MjYgOTA3TC03NzQgMjYwNyIvPjxjaXJjbGUgY3g9IjkyNiIgY3k9IjkwNyIgcj0iMTIxIiBzdHJva2U9Im5vbmUiLz48cGF0aCBkPSJNMTI0MyA3NjhMLTQ1NyAyNDY4Ii8+PGNpcmNsZSBjeD0iMTI0MyIgY3k9Ijc2OCIgcj0iMTIxIiBzdHJva2U9Im5vbmUiLz48cGF0aCBkPSJNMTMzNiAxMDEyTC0zNjQgMjcxMiIvPjxjaXJjbGUgY3g9IjEzMzYiIGN5PSIxMDEyIiByPSIxMjEiIHN0cm9rZT0ibm9uZSIvPjxwYXRoIGQ9Ik0xNDEyIDEyNzBMLTI4OCAyOTcwIi8+PGNpcmNsZSBjeD0iMTQxMiIgY3k9IjEyNzAiIHI9IjEyMSIgc3Ryb2tlPSJub25lIi8+PHBhdGggc3Ryb2tlPSJub25lIiBkPSJNMzUwIDkwMEwxMTUwIDgwMEwxMzUwIDExMDBMMTMwMCAxNTAwSDBWMTE1MFoiLz48L2c+PC9nPgo8ZyBjbGlwLXBhdGg9InVybCgjaykiIG9wYWNpdHk9Ii4yMiI+PGcgZmlsbD0iIzNmNzJiNCIgc3Ryb2tlPSIjM2Y3MmI0IiBzdHJva2Utd2lkdGg9IjI0MiI+PHBhdGggZD0iTTQzNyA3MjBMLTEyNjMgMjQyMCIvPjxjaXJjbGUgY3g9IjQzNyIgY3k9IjcyMCIgcj0iMTIxIiBzdHJva2U9Im5vbmUiLz48cGF0aCBkPSJNNzczIDcyMEwtOTI3IDI0MjAiLz48Y2lyY2xlIGN4PSI3NzMiIGN5PSI3MjAiIHI9IjEyMSIgc3Ryb2tlPSJub25lIi8+PHBhdGggZD0iTTkyNiA5MDdMLTc3NCAyNjA3Ii8+PGNpcmNsZSBjeD0iOTI2IiBjeT0iOTA3IiByPSIxMjEiIHN0cm9rZT0ibm9uZSIvPjxwYXRoIGQ9Ik0xMjQzIDc2OEwtNDU3IDI0NjgiLz48Y2lyY2xlIGN4PSIxMjQzIiBjeT0iNzY4IiByPSIxMjEiIHN0cm9rZT0ibm9uZSIvPjxwYXRoIGQ9Ik0xMzM2IDEwMTJMLTM2NCAyNzEyIi8+PGNpcmNsZSBjeD0iMTMzNiIgY3k9IjEwMTIiIHI9IjEyMSIgc3Ryb2tlPSJub25lIi8+PHBhdGggZD0iTTE0MTIgMTI3MEwtMjg4IDI5NzAiLz48Y2lyY2xlIGN4PSIxNDEyIiBjeT0iMTI3MCIgcj0iMTIxIiBzdHJva2U9Im5vbmUiLz48cGF0aCBzdHJva2U9Im5vbmUiIGQ9Ik0zNTAgOTAwTDExNTAgODAwTDEzNTAgMTEwMEwxMzAwIDE1MDBIMFYxMTUwWiIvPjwvZz48L2c+CjxnIGZpbGw9IiNjM2Q2ZWEiPjxlbGxpcHNlIGN4PSIxMTIwIiBjeT0iNTkxIiByeD0iNjQiIHJ5PSI0NyIvPjxwYXRoIGQ9Ik0xMTM4IDYyNlExMTY1IDY0MyAxMTg1IDY0N1ExMTgzIDYzMSAxMTcyIDYxM1oiLz48L2c+PGNpcmNsZSBjeD0iMTA4NCIgY3k9IjU5MSIgcj0iNiIgZmlsbD0iIzRmNzRhOCIvPjxjaXJjbGUgY3g9IjExMTkiIGN5PSI1OTEiIHI9IjYiIGZpbGw9IiM0Zjc0YTgiLz48Y2lyY2xlIGN4PSIxMTUzIiBjeT0iNTkxIiByPSI2IiBmaWxsPSIjNGY3NGE4Ii8+PGcgZmlsbD0iI2MzZDZlYSI+PGVsbGlwc2UgY3g9IjY0NiIgY3k9Ijg3MSIgcng9IjYwIiByeT0iNDQiLz48cGF0aCBkPSJNNjY0IDkwM1E2ODcgOTE5IDcwNyA5MjNRNzA1IDkwNyA2OTQgODkzWiIvPjwvZz48Y2lyY2xlIGN4PSI2MTMiIGN5PSI4NzEiIHI9IjYiIGZpbGw9IiM0Zjc0YTgiLz48Y2lyY2xlIGN4PSI2NDUiIGN5PSI4NzEiIHI9IjYiIGZpbGw9IiM0Zjc0YTgiLz48Y2lyY2xlIGN4PSI2NzciIGN5PSI4NzEiIHI9IjYiIGZpbGw9IiM0Zjc0YTgiLz4KPGcgZmlsbD0iIzEzMjQ1NyIgb3BhY2l0eT0iLjUiIGZpbHRlcj0idXJsKCNmKSI+PGVsbGlwc2UgY3g9IjYxMCIgY3k9IjExNTAiIHJ4PSIxOTUiIHJ5PSIxMCIvPjxlbGxpcHNlIGN4PSI5OTAiIGN5PSIxMTYwIiByeD0iMTkwIiByeT0iMTEiLz48ZWxsaXBzZSBjeD0iMTI1MCIgY3k9IjExNDgiIHJ4PSIxMDUiIHJ5PSIxMCIvPjwvZz4KCjwhLS0gbW9uaXRvciAtLT4KPHJlY3QgeD0iNzgzIiB5PSI4MzgiIHdpZHRoPSI0MTciIGhlaWdodD0iMjYyIiByeD0iMTgiIGZpbGw9IiM0NjNmODUiLz4KPHBhdGggZD0iTTc4MyAxMDc0SDEyMDBWMTA4NFExMjAwIDExMDAgMTE4MiAxMTAwSDgwMVE3ODMgMTEwMCA3ODMgMTA4NFoiIGZpbGw9IiNmN2RjZTEiLz4KPHJlY3QgeD0iNzkzIiB5PSI4NDgiIHdpZHRoPSIzOTgiIGhlaWdodD0iMjE4IiByeD0iNiIgZmlsbD0iI2IyZTBlMCIvPgo8Y2lyY2xlIGN4PSI5OTEiIGN5PSIxMDg3IiByPSI3IiBmaWxsPSIjNWIzZjk3Ii8+CjxwYXRoIGQ9Ik05NzYgMTEwMEgxMDA3VjExNDFIOTc2Wk05MDAgMTE1NUM5MTUgMTEzNCAxMDY4IDExMzQgMTA4MyAxMTU1WiIgZmlsbD0iIzQ2M2Y4MCIvPgo8Y2lyY2xlIGN4PSI4NjEiIGN5PSI4OTAiIHI9IjE1IiBmaWxsPSIjZmZmIi8+PHBhdGggZD0iTTgzOCA5MzVWOTI1UTgzOCA5MTEgODUyIDkxMUg4NzFRODg1IDkxMSA4ODUgOTI1VjkzNVoiIGZpbGw9IiNmZmYiLz4KPHBhdGggZD0iTTkzNyA4NzRIMTA0OE0xMDY0IDg3NEgxMDk4TTExMTQgODc0SDExNTZNOTM3IDg4OUgxMDA2TTEwMjUgODg5SDEwNTlNMTA4MCA4ODlIMTEyM005MzcgOTA1SDEwMzBNMTA0NiA5MDVIMTA5ME0xMTA1IDkwNUgxMTQ5TTkzNyA5MThIMTA0OE0xMDY0IDkxOEgxMDk4TTExMTQgOTE4SDExNTZNOTM3IDkzM0gxMDA2TTEwMjUgOTMzSDEwNTlNMTA4MCA5MzNIMTEyM005MzcgOTQ5SDEwMzBNMTA0NiA5NDlIMTA5ME0xMTA1IDk0OUgxMTQ5TTkzNyA5NjNIMTA0OE0xMDY0IDk2M0gxMDk4TTExMTQgOTYzSDExNTZNOTM3IDk3OEgxMDA2TTEwMjUgOTc4SDEwNTlNMTA4MCA5NzhIMTEyM005MzcgOTk0SDEwMzBNMTA0NiA5OTRIMTA5ME0xMTA1IDk5NEgxMTQ5TTkzNyAxMDA3SDEwNDhNMTA2NCAxMDA3SDEwOThNMTExNCAxMDA3SDExNTZNOTM3IDEwMjJIMTAwNk0xMDI1IDEwMjJIMTA1OU0xMDgwIDEwMjJIMTEyM005MzcgMTAzOEgxMDMwTTEwNDYgMTAzOEgxMDkwTTExMDUgMTAzOEgxMTQ5IiBzdHJva2U9IiM1MTVhOWIiIHN0cm9rZS13aWR0aD0iNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+Cgo8IS0tIHBlcmVtcHVhbiAtLT4KPHBhdGggZD0iTTc0MiAxMTEyQzcxMiAxMTAwIDY5MCAxMDg0IDY2MiAxMDY3UTYzMiAxMDUyIDYwNCAxMDcwTDUzMCAxMTIyTDU0OCAxMTQyTDYxNiAxMDk4UTYzMiAxMDg4IDY1MCAxMDk4TDcxMiAxMTQwWiIgZmlsbD0iIzJkMzE4NCIvPgo8cGF0aCBkPSJNNTMyIDExMjBMNTUwIDExNDJMNTM0IDExNTBRNTE4IDExNDggNTEwIDExMzJMNTA2IDExMjJRNTE4IDExMjggNTMyIDExMjBaIiBmaWxsPSIjMTQxYTQ3Ii8+CjxwYXRoIGQ9Ik03MzcgOTUxUTc0OCA5NDYgNzYwIDk1NUw3NjIgOTkyTDc0MiA5OTRMNzQzIDk4MFE3MzQgOTgwIDczNSA5NzNMNzMxIDk2OUw3MzcgOTYyWiIgZmlsbD0iI2ZiZDVlMCIvPgo8cGF0aCBkPSJNNzMzIDk1MlE3MzQgOTM2IDc1MiA5MzhRNzcyIDk0MCA3NzQgOTY4UTc3OCAxMDA4IDc5NCAxMDQwTDc4MCAxMDUwUTc2NiAxMDIwIDc2MiA5OTRRNzUyIDk4NiA3NTUgOTcwUTc1NCA5NTggNzQ4IDk1NVE3NDAgOTU2IDczMyA5NTJaIiBmaWxsPSIjMTQxYTQ3Ii8+CjxwYXRoIGQ9Ik03NTIgOTk2TDc1NiAxMDIwQzcyMiAxMDM2IDY5MCAxMDQzIDY2MCAxMDQ0UTYyOCAxMDQ1IDU5OCAxMDQxTDU5OSAxMDI5UTY0MCAxMDMyIDY3NSAxMDI0UTcwOCAxMDE1IDc1MiA5OTZaIiBmaWxsPSIjMGI3NGM2Ii8+CjxwYXRoIGQ9Ik03NDYgOTkwUTc2NiA5ODAgNzc2IDk5N1E3ODcgMTAxNiA3ODYgMTA0OEw3NzYgMTEzMEw3MjAgMTExOVE3MzEgMTA5MCA3MzMgMTA2MlE3MzIgMTA1NCA3MjcgMTA0OFE3MTkgMTA0MCA3MjMgMTAzMlE3MzUgMTAxNSA3MzcgOTk5UTczOSA5OTMgNzQ2IDk5MFoiIGZpbGw9InVybCgjcykiLz4KPHBhdGggZD0iTTU5OSAxMDI5TDU4OCAxMDI3UTU4MCAxMDIyIDU3NSAxMDI1UTU3MyAxMDMyIDU4MiAxMDM2TDU5OCAxMDQwWiIgZmlsbD0iI2ZiZDVlMCIvPgo8cGF0aCBkPSJNNTc4IDEwMTVINTg0TDYwMCAxMDYySDY1MFYxMDcwSDU5NVoiIGZpbGw9IiMxNDFhNDciLz4KPHBhdGggZD0iTTQ4OSAxMTI4QzU0MCAxMTE3IDU3NSAxMTA4IDYxNSAxMTA3QzY2NSAxMTA1IDY5MCAxMTE4IDcyMiAxMTE4TDc3NiAxMTI4Qzc2NSAxMTQ4IDc1MCAxMTU0IDcyNSAxMTUyQzY4MCAxMTQ1IDY1MCAxMTMyIDYwMCAxMTMwQzU2MCAxMTI4IDUzMCAxMTM2IDQ5MSAxMTQzWiIgZmlsbD0iIzQzNGE5ZSIvPgo8cGF0aCBkPSJNNDUyIDExMTRRNDYyIDExMTcgNDcyIDExMzBMNDkwIDExMjdMNDkzIDExNDNMNDY2IDExNDdRNDUyIDExMzQgNDUyIDExMTRaIiBmaWxsPSIjMTQxYTQ3Ii8+CjxwYXRoIGQ9Ik02NDEgMTA1NVE2MzIgMTA1MSA2MjQgMTA1NUw2MDkgMTA2M1E2MDggMTA2NiA2MTMgMTA2Nkw2MjIgMTA2NEw2MzYgMTA2N1oiIGZpbGw9IiNmYmQ1ZTAiLz4KPHBhdGggZD0iTTc1MyA5OTZDNzYwIDk4NyA3NzUgOTkyIDc3MyAxMDA2Qzc2MCAxMDMyIDc0NSAxMDYwIDcyOCAxMDc0QzcxOCAxMDg0IDcwNiAxMDg1IDY5NCAxMDgyUTY2NCAxMDc2IDYzNSAxMDY3TDY0MCAxMDU1UTY3MiAxMDY4IDY5NyAxMDcxUTcwOCAxMDcyIDcxNiAxMDYyQzczMCAxMDQyIDc0MSAxMDE4IDc1MyA5OTZaIiBmaWxsPSJ1cmwoI3MyKSIvPgo8IS0tIGxha2ktbGFraSAtLT4KPHBhdGggZD0iTTEyNjIgODU3QzEzMDAgOTA1IDEzMjAgOTMwIDEzMTggOTY1QzEzMTUgMTAwNSAxMjcwIDEwMzIgMTIyMiAxMDY0TDEyMTIgMTA0N0MxMjUwIDEwMjIgMTI4MyA5OTcgMTI4MyA5NzBDMTI4MyA5NDUgMTI2MiA5MTUgMTIzNSA4NzJaIiBmaWxsPSIjMmQzMTg0Ii8+CjxwYXRoIGQ9Ik0xMjEzIDg3NkwxMjU4IDg1OUMxMjkwIDk0MCAxMzEyIDEwMDUgMTMxMCAxMDYwUTEzMTAgMTEwMCAxMzA1IDExMzJMMTI4NSAxMTMwUTEyOTIgMTA2MCAxMjc1IDEwMTBDMTI2MCA5NjUgMTIzMiA5MTUgMTIxMyA4NzZaIiBmaWxsPSIjNDM0YTllIi8+CjxwYXRoIGQ9Ik0xMTk3IDEwNTRMMTIxNCAxMDQ3TDEyMjMgMTA2NFExMjE0IDEwNzAgMTIxNCAxMTAwUTEyMDggMTEwNCAxMjA1IDEwODhMMTIwNCAxMDY2Wk0xMjg1IDExMjRMMTMwNiAxMTI4UTEzMTUgMTE0MCAxMzM0IDExNDNRMTM0MCAxMTUwIDEzMjYgMTE1MEwxMzAwIDExNDJMMTI5NSAxMTQ3SDEyODVaIiBmaWxsPSIjMTQxYTQ3Ii8+CjxwYXRoIGQ9Ik0xMTkzIDY5OEgxMjIwTDEyMTggNzEyTDEyMTAgNzIySDExOTNaIiBmaWxsPSIjZmJkNWUwIi8+CjxwYXRoIGQ9Ik0xMjAwIDY3MEgxMjI2TDEyMjQgNjkwTDEyMjggNzAwTDEyMjEgNzAzTDEyMTkgNzExUTEyMDYgNzEzIDExOTggNzAzWiIgZmlsbD0iI2ZiZDVlMCIvPgo8cGF0aCBkPSJNMTE5MyA3MDBRMTE4NCA2NjggMTIwMCA2NjJRMTIxMiA2NTcgMTIyMCA2NjJRMTIzMiA2NjAgMTIzNCA2NjRRMTIzMiA2NzggMTIxNyA2NzVRMTIxNCA2ODAgMTIwOSA2ODFMMTIwNiA2OTBRMTIwMiA2ODIgMTIwMCA2OTRaIiBmaWxsPSIjMTQxYTQ3Ii8+CjxwYXRoIGQ9Ik0xMTc4IDcyNVExMjAwIDcxMiAxMjE2IDcyOFExMjMyIDc5MCAxMjY1IDg1OEwxMjEwIDg4MFExMTkyIDgzMCAxMTg1IDgwMFExMTcwIDc1MCAxMTc4IDcyNVoiIGZpbGw9InVybCgjcykiLz4KPHBhdGggZD0iTTEzMDIgNzM2TDEzMDcgNzQwTDEyNjIgODAwTDEyNTcgNzk2WiIgZmlsbD0iIzE0MWE0NyIvPgo8cGF0aCBkPSJNMTE3NiA3NTJRMTE1OCA3OTAgMTE1MyA4MjJRMTE0OCA4NDggMTE3MiA4NDZRMTIwNSA4NDIgMTI4MyA3OTRRMTI5MiA3ODAgMTI5MCA3NjZMMTI3NCA3ODJMMTI3MCA3ODhMMTI2MiA4MDBRMTIyMCA4MjAgMTE4MCA4MjhRMTE3MCA4MjggMTE3NiA4MDVMMTE5NiA3NzBaIiBmaWxsPSIjZmJkNWUwIi8+CjxwYXRoIGQ9Ik0xMTc4IDczNVExMTk2IDcxNiAxMjEyIDcyOFExMjE0IDc0NSAxMTkyIDc3MlExMTc0IDc3NCAxMTcyIDc1OFoiIGZpbGw9IiMwYTlkZjAiLz4KPC9zdmc+';
+const LOGIN_CSS = `
+@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap');
+.ecgl{position:relative;min-height:100vh;min-height:100dvh;width:100%;overflow-x:hidden;color:#fff;font-family:'Poppins',sans-serif;background:linear-gradient(165deg,#0a3d91 0%,#072a66 38%,#051126 72%)}
+.ecgl *{box-sizing:border-box}
+.ecgl h1,.ecgl h2,.ecgl p{margin:0}
+.ecgl-bg{position:absolute;inset:0;pointer-events:none;opacity:.2;background:url(${LOGIN_BG}) -112px 100%/841px auto no-repeat;-webkit-mask-image:linear-gradient(to bottom,transparent 40%,#000 70%);mask-image:linear-gradient(to bottom,transparent 40%,#000 70%)}
+.ecgl-layer{position:relative;display:flex;flex-direction:column;gap:20px;max-width:430px;margin:0 auto;padding:24px 20px 28px}
+.ecgl-lang{align-self:flex-end;display:flex;align-items:center;gap:4px;padding:4px;border-radius:999px;background:rgba(5,17,38,.6);border:1px solid rgba(148,163,184,.35)}
+.ecgl-lang span{padding:0 8px 0 10px;font-weight:600;font-size:11px}
+.ecgl-lang button{border:0;cursor:pointer;font:600 12px/1 'Poppins',sans-serif;padding:8px 12px;min-height:32px;border-radius:999px;background:transparent;color:#fff}
+.ecgl-lang button[aria-pressed=true]{background:#00c2ff;color:#051126}
+.ecgl .ecgl-brand{font-weight:800;font-size:12px;letter-spacing:.25em;text-transform:uppercase;color:#00c2ff}
+.ecgl .ecgl-hl{font-weight:700;font-size:28px;line-height:1.15}
+.ecgl-sub{font-weight:500;font-size:13px;color:#e6eefc}
+.ecgl-sub span{display:none}
+.ecgl-card{padding:24px 22px;border-radius:24px;background:rgba(21,27,38,.72);border:1px solid rgba(148,163,184,.3);box-shadow:0 8px 32px rgba(0,0,0,.4);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.ecgl .ecgl-title{font-weight:700;font-size:24px;margin-bottom:4px}
+.ecgl .ecgl-tsub{font-weight:300;font-size:13px;color:#c3cde0;margin-bottom:20px}
+.ecgl .ecgl-err{margin-bottom:14px;padding:10px 16px;border-radius:14px;background:#3b0d16;border:1px solid #ef4444;color:#fecaca;font-size:13px}
+.ecgl-pill{position:relative;height:52px;margin-bottom:14px;border-radius:999px;background:rgba(5,17,38,.7);border:1px solid rgba(148,163,184,.4)}
+.ecgl-pill:focus-within{outline:2px solid #00c2ff;outline-offset:2px}
+.ecgl-pill>svg{position:absolute;left:18px;top:50%;width:22px;height:22px;transform:translateY(-50%);fill:#00c2ff}
+.ecgl .ecgl-pill input{width:100%;height:100%;padding:0 54px 0 52px;border:0;outline:0;box-shadow:none;background:transparent;border-radius:999px;font:400 16px/1 'Poppins',sans-serif;color:#fff}
+.ecgl-pill input::placeholder{color:#a3b0c4;opacity:1}
+.ecgl-pill input:-webkit-autofill{-webkit-text-fill-color:#fff;transition:background-color 99999s}
+.ecgl-eye{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:40px;height:40px;display:flex;align-items:center;justify-content:center;border:0;padding:0;background:none;color:#fff;cursor:pointer}
+.ecgl-eye[aria-pressed=true]{color:#00c2ff}
+.ecgl-row{display:flex;align-items:center;justify-content:space-between;min-height:44px;margin:6px 0 20px}
+.ecgl-rem{display:flex;align-items:center;gap:10px;font-weight:300;font-size:13px;cursor:pointer}
+.ecgl-rem input{position:absolute;opacity:0;width:22px;height:22px}
+.ecgl-box{position:relative;width:22px;height:22px;flex:none;border-radius:50%;border:2px solid #00c2ff}
+.ecgl-box svg{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;background:#00c2ff;fill:none;stroke:#051126;opacity:0}
+.ecgl-rem input:checked+.ecgl-box svg{opacity:1}
+.ecgl-rem input:focus-visible+.ecgl-box{outline:2px solid #00c2ff;outline-offset:2px}
+.ecgl a{color:#fff;text-decoration:none}
+.ecgl a:hover{text-decoration:underline}
+.ecgl a.ecgl-accent{color:#00c2ff;font-weight:600}
+.ecgl-row a{font-size:13px}
+.ecgl-btn{width:100%;height:52px;display:flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:12px;background:#00c2ff;color:#051126;font:700 16px/1 'Poppins',sans-serif;cursor:pointer}
+.ecgl-btn:hover{background:#00a3d9}
+.ecgl-btn:disabled{opacity:.7;cursor:not-allowed}
+.ecgl-btn:focus-visible,.ecgl-eye:focus-visible,.ecgl-lang button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.ecgl-spin{width:1em;height:1em;border-radius:50%;border:2px solid rgba(5,17,38,.25);border-top-color:#051126;animation:ecgl-spin .8s linear infinite}
+@keyframes ecgl-spin{to{transform:rotate(360deg)}}
+.ecgl .ecgl-status{margin-top:8px;text-align:center;font-size:12px;color:#c3cde0}
+.ecgl-help,.ecgl-links{text-align:center;font-weight:300;font-size:13px}
+.ecgl .ecgl-links{font-size:12px;margin-top:-12px}
+
+@media (min-width:900px) and (min-aspect-ratio:5/4){
+.ecgl{height:100vh;height:100dvh;overflow:hidden}
+.ecgl-stage{--w:max(100vw,100vh * 2576 / 1541);--u:calc(var(--w) / 2481);position:absolute;left:50%;top:50%;width:var(--w);height:calc(var(--w) * 1541 / 2576);transform:translate(-50%,-50%);container-type:normal}
+.ecgl-bg{opacity:1;background:url(${LOGIN_BG}) center/100% 100% no-repeat;-webkit-mask-image:none;mask-image:none}
+.ecgl-layer{position:absolute;inset:0;display:block;max-width:none;margin:0;padding:0}
+.ecgl-card{padding:0;border:0;background:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+.ecgl-brand,.ecgl-hl,.ecgl-sub,.ecgl-lang,.ecgl-title,.ecgl-tsub,.ecgl-err,.ecgl-pill,.ecgl-row,.ecgl-btn,.ecgl-status,.ecgl-help,.ecgl-links{position:absolute}
+.ecgl-title,.ecgl-tsub,.ecgl-err,.ecgl-pill,.ecgl-row,.ecgl-btn,.ecgl-status,.ecgl-help,.ecgl-links{left:calc(var(--u)*1486);width:calc(var(--u)*625)}
+.ecgl-brand,.ecgl-hl,.ecgl-sub{left:calc(var(--u)*443)}
+.ecgl .ecgl-brand{top:calc(var(--u)*262);font-size:max(11px,calc(var(--u)*20));color:#fff}
+.ecgl .ecgl-hl{top:calc(var(--u)*322);font-size:calc(var(--u)*62);line-height:calc(var(--u)*90);white-space:nowrap}
+.ecgl-sub{top:calc(var(--u)*419);font-size:max(13px,calc(var(--u)*24));line-height:1.4;color:#fff}
+.ecgl-sub span{display:block;font-weight:300;font-size:max(11px,calc(var(--u)*21));line-height:1.5;letter-spacing:.075em}
+.ecgl-lang{right:calc(var(--u)*360);top:calc(var(--u)*218)}
+.ecgl .ecgl-title{top:calc(var(--u)*452);text-align:center;font-weight:500;font-size:calc(var(--u)*44);line-height:calc(var(--u)*70)}
+.ecgl .ecgl-tsub{top:calc(var(--u)*528);text-align:center;font-size:max(12px,calc(var(--u)*21))}
+.ecgl .ecgl-err{bottom:calc(100% - var(--u)*440);margin:0}
+.ecgl-pill{height:calc(var(--u)*67);margin:0;background:rgba(21,27,38,.82)}
+.ecgl-user{top:calc(var(--u)*593)}
+.ecgl-pass{top:calc(var(--u)*696)}
+.ecgl-pill>svg{left:calc(var(--u)*31);width:calc(var(--u)*34);height:calc(var(--u)*34)}
+.ecgl .ecgl-pill input{padding:0 calc(var(--u)*96) 0 calc(var(--u)*100);font-size:max(13px,calc(var(--u)*28))}
+.ecgl-row{top:calc(var(--u)*804);height:calc(var(--u)*42);min-height:0;margin:0}
+.ecgl-rem,.ecgl-row a{font-size:max(12px,calc(var(--u)*23))}
+.ecgl-btn{top:calc(var(--u)*890);height:max(34px,calc(var(--u)*58));border-radius:calc(var(--u)*10);font-size:max(13px,calc(var(--u)*22))}
+.ecgl .ecgl-status{top:calc(var(--u)*958);margin:0;font-size:max(10px,calc(var(--u)*17))}
+.ecgl-help{top:calc(var(--u)*995);font-size:max(12px,calc(var(--u)*21))}
+.ecgl .ecgl-links{top:calc(var(--u)*1042);margin:0;font-size:max(11px,calc(var(--u)*18))}
+}
+`;
+
 function LoginScreen({ onLogin, isDbLoaded = true, language = 'en', setLanguage }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -1420,138 +1501,68 @@ function LoginScreen({ onLogin, isDbLoaded = true, language = 'en', setLanguage 
     setIsLoading(false);
   };
 
+  const t = (id, en) => (language === 'id' ? id : en);
+
   return (
-    <div className="min-h-screen w-full flex bg-[#051126] font-['Poppins',sans-serif] selection:bg-[#00C2FF] selection:text-[#051126] overflow-hidden relative">
-      
-      {/* Language Switcher Absolute */}
-      <div className="absolute top-4 right-4 sm:top-6 sm:right-6 z-50 flex items-center gap-2 bg-[#151B26]/80 backdrop-blur-md p-1.5 rounded-xl border border-gray-800 shadow-lg">
-         <span className="text-xs text-gray-400 font-semibold px-2 hidden sm:block">
-           {language === 'id' ? 'Bahasa Pilihan' : 'Preferred Language'}
-         </span>
-         <div className="flex bg-[#0B0F19] rounded-md border border-gray-700 overflow-hidden">
-            <button type="button" onClick={() => setLanguage && setLanguage('en')} className={`px-3 py-1.5 text-[11px] font-bold transition-colors ${language === 'en' ? 'bg-[#00C2FF] text-[#051126]' : 'text-gray-500 hover:text-white'}`}>EN</button>
-            <button type="button" onClick={() => setLanguage && setLanguage('id')} className={`px-3 py-1.5 text-[11px] font-bold transition-colors ${language === 'id' ? 'bg-[#00C2FF] text-[#051126]' : 'text-gray-500 hover:text-white'}`}>ID</button>
-         </div>
-      </div>
+    <main className="ecgl">
+      <style>{LOGIN_CSS}</style>
+      <div className="ecgl-stage">
+        <div className="ecgl-bg" aria-hidden="true"></div>
+        <div className="ecgl-layer">
+          <div className="ecgl-lang" role="group" aria-label={t('Bahasa Pilihan', 'Preferred Language')}>
+            <span>{t('Bahasa Pilihan', 'Preferred Language')}</span>
+            {['en', 'id'].map(code => (
+              <button key={code} type="button" aria-pressed={language === code} onClick={() => setLanguage && setLanguage(code)}>{code.toUpperCase()}</button>
+            ))}
+          </div>
 
-      {/* LEFT SIDE - 60% PREMIUM BRANDING */}
-      <div className="hidden lg:flex lg:w-[60%] relative flex-col justify-center p-12 xl:p-24 overflow-hidden bg-gradient-to-br from-[#0A3D91] to-[#051126]">
-         <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] bg-[#00C2FF]/20 blur-[120px] rounded-full pointer-events-none"></div>
-         <div className="absolute bottom-[-20%] right-[-10%] w-[60%] h-[60%] bg-[#00C2FF]/10 blur-[150px] rounded-full pointer-events-none"></div>
+          <p className="ecgl-brand">Academic Suite</p>
+          <h1 className="ecgl-hl">English Club Gresik</h1>
+          <p className="ecgl-sub">
+            {t('Platform Pembelajaran & Akademik', 'Learning & Academic Platform')}
+            <span>{t('Akses jadwal, presensi, jurnal belajar, materi,', 'Access schedules, attendance, learning journals, materials,')}<br />{t('penilaian, rapor, dan pembayaran di satu tempat.', 'assessments, academic reports, and payments in one place.')}</span>
+          </p>
 
-         <div className="relative z-10 max-w-3xl animation-fade-in">
-           <div className="flex items-center gap-6 mb-8">
-             <img src={LOGO_URL} alt="ECG Logo" className="h-20 xl:h-24 w-auto drop-shadow-[0_0_20px_rgba(0,194,255,0.4)]" />
-             <div className="border-l-2 border-white/20 pl-6">
-               <h1 className="text-3xl xl:text-[2.5rem] font-bold text-white tracking-tight leading-tight mb-1">English Club Gresik</h1>
-               <h2 className="text-xl xl:text-2xl font-extrabold text-[#00C2FF] tracking-widest uppercase">Academic Suite</h2>
-             </div>
-           </div>
-           
-           <h3 className="text-2xl text-white mb-4 font-semibold tracking-tight">Educational Administration Platform</h3>
-           <p className="text-base text-blue-100/70 mb-10 leading-relaxed max-w-xl">
-             Manage students, tutors, attendance, assessments, learning journals, payments, reports, and academic activities through one integrated platform designed for modern education.
-           </p>
+          <form className="ecgl-card" onSubmit={handleSubmit}>
+            <h2 className="ecgl-title">{t('Selamat Datang Kembali', 'Welcome Back')}</h2>
+            <p className="ecgl-tsub">{t('Masuk untuk melanjutkan ke dasbor Anda', 'Sign in to continue to your dashboard')}</p>
+            {loginError && <p className="ecgl-err" role="alert">{loginError}</p>}
 
-           <div className="bg-white/[0.03] backdrop-blur-xl border border-white/10 p-8 rounded-[24px] shadow-2xl max-w-2xl">
-             <p className="text-xs text-[#00C2FF] font-black uppercase tracking-widest mb-6">Platform Capabilities</p>
-             <div className="grid grid-cols-2 gap-x-8 gap-y-5">
-               {[
-                 'Student Management', 'Tutor Management', 'Attendance Tracking',
-                 'Monthly Assessments', 'Learning Journals', 'Financial Management',
-                 'Reports & Analytics', 'Academic Calendar'
-               ].map((feature, i) => (
-                 <div key={i} className="flex items-center gap-3 group">
-                   <div className="flex-shrink-0 w-6 h-6 rounded-full bg-[#00C2FF]/10 flex items-center justify-center border border-[#00C2FF]/30 group-hover:bg-[#00C2FF]/20 group-hover:scale-110 transition-all duration-300 shadow-[0_0_10px_rgba(0,194,255,0.1)]">
-                     <CheckCircle2 size={12} className="text-[#00C2FF]" />
-                   </div>
-                   <span className="text-sm text-blue-100/80 font-medium group-hover:text-white transition-colors">{feature}</span>
-                 </div>
-               ))}
-             </div>
-           </div>
-         </div>
-      </div>
+            <div className="ecgl-pill ecgl-user">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="5" /><path d="M3 21c0-4.4 3.6-7 9-7s9 2.6 9 7z" /></svg>
+              <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} required autoComplete="username" autoCapitalize="none" aria-label={t('Nama Pengguna / Email', 'Username / Email')} placeholder={t('Nama Pengguna / Email', 'Username / Email')} />
+            </div>
 
-      {/* RIGHT SIDE - 40% LOGIN FORM */}
-      <div className="w-full lg:w-[40%] relative flex flex-col justify-center items-center p-6 sm:p-12 z-20 bg-[#0B0F19]">
-        <div className="lg:hidden flex flex-col items-center mb-8 text-center animation-fade-in w-full">
-           <img src={LOGO_URL} alt="ECG Logo" className="h-16 w-auto mb-4 drop-shadow-[0_0_15px_rgba(0,194,255,0.4)]" />
-           <h1 className="text-2xl font-bold text-white tracking-tight">English Club Gresik</h1>
-           <h2 className="text-lg font-extrabold text-[#00C2FF] tracking-widest uppercase mt-1">Academic Suite</h2>
-        </div>
+            <div className="ecgl-pill ecgl-pass">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3h-2.2V7a2.8 2.8 0 0 0-5.6 0v3z" /><rect x="4" y="10" width="16" height="12" rx="2" /><circle cx="12" cy="15.5" r="1.6" fill="#151b26" /></svg>
+              <input type={showPassword ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" aria-label={t('Kata Sandi', 'Password')} placeholder={t('Kata Sandi', 'Password')} />
+              <button className="ecgl-eye" type="button" aria-pressed={showPassword} aria-label={t('Tampilkan kata sandi', 'Show password')} onClick={() => setShowPassword(!showPassword)}>
+                <Eye size={22} />
+              </button>
+            </div>
 
-        <div className="w-full max-w-[440px] bg-[#151B26]/80 backdrop-blur-2xl border border-gray-800 p-8 sm:p-10 rounded-[24px] shadow-[0_8px_32px_rgba(0,0,0,0.4)] animation-fade-in" style={{ animationDelay: '100ms' }}>
-           <div className="mb-8">
-             <h2 className="text-3xl font-bold text-white mb-2 tracking-tight">{language === 'id' ? 'Selamat Datang Kembali' : 'Welcome Back'}</h2>
-             <p className="text-gray-400 text-sm font-medium">{language === 'id' ? 'Masuk untuk melanjutkan ke dasbor Anda' : 'Sign in to continue to your dashboard'}</p>
-           </div>
+            <div className="ecgl-row">
+              <label className="ecgl-rem">
+                <input type="checkbox" checked={rememberMe} onChange={(e) => setRememberMe(e.target.checked)} />
+                <span className="ecgl-box"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="M6 11.5l3.5 3.5L16 8" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" /></svg></span>
+                {t('Ingat Saya', 'Remember Me')}
+              </label>
+              <a className="ecgl-accent" href="https://wa.link/uwdlzm" target="_blank" rel="noopener noreferrer">{t('Lupa Kata Sandi?', 'Forgot Password?')}</a>
+            </div>
 
-           <form onSubmit={handleSubmit} className="space-y-5">
-             {loginError && (
-               <div className="bg-red-500/10 border border-red-500/20 text-red-500 text-sm p-3.5 rounded-xl flex items-start gap-2 animation-fade-in shadow-sm">
-                 <AlertCircle size={18} className="flex-shrink-0 mt-0.5" />
-                 <span className="font-medium">{loginError}</span>
-               </div>
-             )}
-             
-             <div>
-               <label className="block text-sm text-gray-400 mb-2 font-medium">{language === 'id' ? 'Nama Pengguna / Email' : 'Username / Email'}</label>
-               <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} required className="w-full bg-[#0B0F19] border border-gray-700 rounded-xl px-4 py-3.5 text-white focus:outline-none focus:border-[#00C2FF] focus:ring-1 focus:ring-[#00C2FF] transition-all shadow-inner placeholder-gray-600" placeholder={language === 'id' ? 'Masukkan nama pengguna' : 'Enter your username'} />
-             </div>
+            <button className="ecgl-btn" type="submit" disabled={isLoading || !isDbLoaded}>
+              {!isDbLoaded ? t('Menyiapkan...', 'Finalizing...') : isLoading ? (
+                <><span className="ecgl-spin"></span>{t('Mengautentikasi...', 'Authenticating...')}</>
+              ) : t('Masuk', 'Sign In')}
+            </button>
+            {isLoading && loginStatus && <p className="ecgl-status" role="status">{loginStatus}</p>}
+          </form>
 
-             <div>
-               <label className="block text-sm text-gray-400 mb-2 font-medium">{language === 'id' ? 'Kata Sandi' : 'Password'}</label>
-               <div className="relative flex items-center">
-                 <input type={showPassword ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} required className="w-full bg-[#0B0F19] border border-gray-700 rounded-xl pl-4 pr-12 py-3.5 text-white focus:outline-none focus:border-[#00C2FF] focus:ring-1 focus:ring-[#00C2FF] transition-all shadow-inner placeholder-gray-600" placeholder="••••••••" />
-                 <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-4 text-gray-500 hover:text-[#00C2FF] transition-colors focus:outline-none p-1">
-                    <Eye size={20} className={showPassword ? "text-[#00C2FF]" : "opacity-60"} />
-                 </button>
-               </div>
-             </div>
-
-             <div className="flex items-center justify-between mt-2 pt-1">
-               <label className="flex items-center gap-2 cursor-pointer group">
-                 <input type="checkbox" checked={rememberMe} onChange={(e) => setRememberMe(e.target.checked)} className="w-4 h-4 rounded border-gray-700 text-[#00C2FF] focus:ring-[#00C2FF] bg-[#0B0F19] cursor-pointer" />
-                 <span className="text-sm text-gray-400 group-hover:text-white transition-colors font-medium">{language === 'id' ? 'Ingat Saya' : 'Remember Me'}</span>
-               </label>
-               <a href="https://wa.link/uwdlzm" target="_blank" rel="noopener noreferrer" className="text-sm text-[#00C2FF] hover:text-[#00A3D9] transition-colors font-semibold">{language === 'id' ? 'Lupa Kata Sandi?' : 'Forgot Password?'}</a>
-             </div>
-
-             <button type="submit" disabled={isLoading || !isDbLoaded} className="w-full mt-8 bg-[#00C2FF] hover:bg-[#00A3D9] text-[#051126] font-bold py-3.5 px-4 rounded-xl transition-all duration-300 transform hover:-translate-y-0.5 hover:shadow-[0_8px_25px_rgba(0,194,255,0.25)] disabled:opacity-70 disabled:cursor-not-allowed disabled:transform-none flex items-center justify-center gap-3 text-base">
-               {!isDbLoaded ? (
-                 <span className="flex items-center gap-2 font-mono tracking-widest font-bold">
-                   {language === 'id' ? 'MENYIAPKAN...' : 'FINALIZING...'}
-                 </span>
-               ) : isLoading ? (
-                 <span className="flex flex-col items-center gap-1">
-                   <span className="flex items-center gap-2">
-                     <span className="w-5 h-5 border-2 border-[#051126]/20 border-t-[#051126] rounded-full animate-spin inline-block"></span>
-                     {language === 'id' ? 'Mengautentikasi...' : 'Authenticating...'}
-                   </span>
-                   {loginStatus && (
-                     <span className="text-[10px] font-normal text-[#051126]/70 tracking-wide">{loginStatus}</span>
-                   )}
-                 </span>
-               ) : (
-                 language === 'id' ? 'Masuk' : 'Sign In'
-               )}
-             </button>
-           </form>
-        </div>
-
-        <div className="mt-12 text-center space-y-3 animation-fade-in" style={{ animationDelay: '200ms' }}>
-           <p className="text-sm text-gray-500 font-medium">
-             {language === 'id' ? 'Butuh bantuan?' : 'Need help?'} <a href="https://wa.link/9awys1" target="_blank" rel="noopener noreferrer" className="text-[#00C2FF] hover:underline font-semibold">{language === 'id' ? 'Hubungi Dukungan' : 'Contact Support'}</a>
-           </p>
-           <div className="text-xs text-gray-600 flex gap-4 justify-center font-medium">
-              <a href="https://www.englishclub.my.id" target="_blank" rel="noopener noreferrer" className="hover:text-gray-400 transition-colors">englishclub.my.id</a>
-              <span>•</span>
-              <a href="https://www.instagram.com/englishclubgresik/" target="_blank" rel="noopener noreferrer" className="hover:text-gray-400 transition-colors">@englishclubgresik</a>
-           </div>
+          <p className="ecgl-help">{t('Butuh bantuan?', 'Need help?')} <a className="ecgl-accent" href="https://wa.link/9awys1" target="_blank" rel="noopener noreferrer">{t('Hubungi Dukungan', 'Contact Support')}</a></p>
+          <p className="ecgl-links"><a href="https://www.englishclub.my.id" target="_blank" rel="noopener noreferrer">englishclub.my.id</a> &nbsp;•&nbsp; <a href="https://www.instagram.com/englishclubgresik/" target="_blank" rel="noopener noreferrer">@englishclubgresik</a></p>
         </div>
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -8867,6 +8878,11 @@ function BillingRecapModule({ db, setDb, showToast, language = 'en', downloadPNG
 
   const getTarget = React.useCallback((student, yr, mo) => {
     if (!student || student.paymentPlan === 'Free') return 0;
+    // FIX BILLING RECAP: Siswa berstatus Inactive TIDAK PERNAH ditagih di Billing Recap,
+    // apa pun bulannya (termasuk bulan sebelum ia menjadi inactive). Ini memastikan
+    // siswa inactive benar-benar "diputihkan total" tagihannya, bukan sekadar dibatasi
+    // sampai bulan aktivitas terakhir seperti logika getEffectiveEndMonth sebelumnya.
+    if (student.status !== 'Active') return 0;
     if (student.billingStartMonth) {
       const _p = student.billingStartMonth.split('-');
       const [bY, bM] = [Number(_p[0]), Number(_p[1])];
