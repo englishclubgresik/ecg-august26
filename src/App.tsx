@@ -508,11 +508,61 @@ const safeDateDisplay = (dateStr: string, locale: string, options: Intl.DateTime
 
 // ── PRINT REPORT PDF — SELALU LAYOUT DESKTOP (A4), TERMASUK DI HP ──
 // Di HP, layout viewport sempit (~390px) sehingga hasil PDF ikut bergaya mobile.
-// Solusi: sebelum print, viewport dipaksa selebar kertas A4 (794px), body diberi class
+// Solusi: sebelum print, viewport dipaksa selebar area cetak A4 (733px), body diberi class
 // 'ecg-force-desktop-print', lalu semuanya dikembalikan setelah dialog print ditutup.
+// Lebar area cetak A4 desktop: (210mm - 2 x 8mm margin @page) = 194mm ≈ 733px @96dpi.
+// Memakai lebar yang SAMA dengan hasil cetak desktop membuat skala = 1 dan breakpoint (sm:/md:)
+// terhitung identik, sehingga PDF dari HP sama persis dengan PDF dari desktop.
+const PRINT_PAPER_WIDTH_PX = 733;
+// Ukuran grafik saat dicetak (px CSS, lebar ≈ isi kartu grafik di A4; tinggi = max-height canvas print)
+const PRINT_CHART_W = 684;
+const PRINT_CHART_H = 110;
+
+// Chart.js menyimpan ukuran canvas dari layar saat render (di HP ±330px), sehingga grafik di PDF
+// hanya setengah lebar. Solusi: gambar ulang setiap grafik laporan pada ukuran tetap lalu
+// tampilkan sebagai <img> saat print (hasil sama di HP maupun desktop).
+const injectPrintChartImages = (): HTMLImageElement[] => {
+  const created: HTMLImageElement[] = [];
+  const ChartLib = (window as any).Chart;
+  if (!ChartLib || typeof ChartLib.getChart !== 'function') return created;
+  document.querySelectorAll('#report-print canvas').forEach((cv: any) => {
+    const chart = ChartLib.getChart(cv);
+    if (!chart || !cv.parentElement) return;
+    const prev = {
+      responsive: chart.options.responsive,
+      animation: chart.options.animation,
+      dpr: chart.options.devicePixelRatio,
+    };
+    try {
+      chart.options.responsive = false;
+      chart.options.animation = false;
+      chart.options.devicePixelRatio = 3;
+      chart.resize(PRINT_CHART_W, PRINT_CHART_H);
+      chart.update('none');
+      chart.draw();
+      const url = chart.toBase64Image('image/png', 1);
+      const img = document.createElement('img');
+      img.className = 'ecg-print-chart-img';
+      img.alt = '';
+      img.src = url;
+      cv.parentElement.appendChild(img);
+      created.push(img);
+    } catch (e) {
+      console.warn('Print chart snapshot failed', e);
+    } finally {
+      chart.options.responsive = prev.responsive;
+      chart.options.animation = prev.animation;
+      chart.options.devicePixelRatio = prev.dpr;
+      try { chart.resize(); } catch (e) { /* ignore */ }
+    }
+  });
+  return created;
+};
+
 const printReportDesktopLayout = (docTitle: string) => {
   const originalTitle = document.title;
   const isSmallScreen = window.innerWidth < 900;
+  let chartImages: HTMLImageElement[] = [];
   let meta = document.querySelector('meta[name="viewport"]') as HTMLMetaElement | null;
   const createdMeta = !meta;
   const originalViewport = meta ? meta.getAttribute('content') : null;
@@ -523,6 +573,8 @@ const printReportDesktopLayout = (docTitle: string) => {
     restored = true;
     window.removeEventListener('afterprint', restore);
     document.body.classList.remove('ecg-force-desktop-print');
+    chartImages.forEach(img => img.remove());
+    chartImages = [];
     document.title = originalTitle;
     if (isSmallScreen && meta) {
       if (createdMeta) meta.remove();
@@ -540,16 +592,18 @@ const printReportDesktopLayout = (docTitle: string) => {
       meta.name = 'viewport';
       document.head.appendChild(meta);
     }
-    meta.setAttribute('content', 'width=794, initial-scale=1');
+    meta.setAttribute('content', `width=${PRINT_PAPER_WIDTH_PX}, initial-scale=1`);
   }
   // Paksa chart (Chart.js) & komponen responsif menghitung ulang ukuran sesuai layout desktop
   window.dispatchEvent(new Event('resize'));
 
   window.addEventListener('afterprint', restore);
   setTimeout(() => {
-    window.print();
+    chartImages = injectPrintChartImages();
+    // beri waktu browser men-decode gambar grafik sebelum dialog print dibuka
+    setTimeout(() => window.print(), 120);
     // Fallback bila browser tidak mengirim event afterprint
-    setTimeout(restore, isSmallScreen ? 60000 : 2000);
+    setTimeout(restore, isSmallScreen ? 60000 : 3000);
   }, isSmallScreen ? 600 : 50);
 };
 
@@ -1053,7 +1107,7 @@ const Card = ({ children, className = '', id, onClick }: any) => (
   <div
     id={id}
     onClick={onClick}
-    className={`bg-[#151B26] border border-gray-800 rounded-xl p-4 sm:p-5 shadow-xl ${className}`}
+    className={`bg-white/[0.03] border border-white/[0.07] rounded-2xl p-4 sm:p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-all duration-300 ${onClick ? 'cursor-pointer ecg-lift hover:bg-white/[0.06] hover:border-white/15' : ''} ${className}`}
   >
     {children}
   </div>
@@ -1062,16 +1116,16 @@ const Card = ({ children, className = '', id, onClick }: any) => (
 // GlassCard: consistent glassmorphism style used in Journals, Assessments, Announcements
 const GlassCard = ({ children, className = '', accentColor = 'cyan', onClick }: any) => {
   const accents: Record<string, string> = {
-    cyan:   'border-[#00D4FF]/20 shadow-[0_4px_24px_rgba(0,212,255,0.06)]',
-    yellow: 'border-yellow-400/20 shadow-[0_4px_24px_rgba(234,179,8,0.06)]',
-    purple: 'border-purple-500/20 shadow-[0_4px_24px_rgba(168,85,247,0.06)]',
-    emerald:'border-emerald-500/20 shadow-[0_4px_24px_rgba(16,185,129,0.06)]',
-    amber:  'border-amber-500/20 shadow-[0_4px_24px_rgba(245,158,11,0.06)]',
+    cyan:   'border-cyan-400/15 shadow-[0_4px_24px_rgba(34,211,238,0.05)]',
+    yellow: 'border-yellow-300/15 shadow-[0_4px_24px_rgba(253,224,71,0.05)]',
+    purple: 'border-violet-400/15 shadow-[0_4px_24px_rgba(167,139,250,0.05)]',
+    emerald:'border-emerald-400/15 shadow-[0_4px_24px_rgba(52,211,153,0.05)]',
+    amber:  'border-amber-400/15 shadow-[0_4px_24px_rgba(251,191,36,0.05)]',
   };
   return (
     <div
       onClick={onClick}
-      className={`bg-[#151B26]/90 backdrop-blur-sm border rounded-xl p-4 sm:p-5 ${accents[accentColor] || accents.cyan} ${className}`}
+      className={`bg-white/[0.03] backdrop-blur-sm border rounded-2xl p-4 sm:p-5 ${onClick ? 'cursor-pointer ecg-lift' : ''} ${accents[accentColor] || accents.cyan} ${className}`}
     >
       {children}
     </div>
@@ -1088,12 +1142,12 @@ const Button = ({
   disabled = false,
 }: any) => {
   const baseStyle =
-    'flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-lg font-medium transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed select-none';
+    'flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl font-medium transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed select-none';
   const variants = {
     primary:
-      'bg-[#00D4FF] text-[#0B0F19] hover:bg-[#00b8e6] shadow-[0_0_15px_rgba(0,212,255,0.3)]',
+      'bg-[#00D4FF] text-[#0B0F19] font-semibold hover:bg-[#33DDFF] shadow-[0_4px_16px_rgba(0,212,255,0.22)]',
     secondary:
-      'bg-gray-800 text-white hover:bg-gray-700 border border-gray-700',
+      'bg-[#1E2635] text-white hover:bg-[#283246] border border-white/10',
     danger:
       'bg-red-500/10 text-red-500 hover:bg-red-500/20 border border-red-500/20',
     ghost: 'hover:bg-gray-800 text-gray-300 hover:text-white',
@@ -1166,17 +1220,26 @@ const Input = ({
 };
 
 // Standardized empty-state used across all tables/lists (icon + title + description)
-const EmptyState = ({ icon: Icon = Inbox, title, description, className = '', animated = false }) => (
-  <div className={`flex flex-col items-center justify-center py-10 px-4 text-center ${className}`}>
-    <div className={`relative mb-4 ${animated ? 'animate-pulse' : ''}`}>
+const EmptyState = ({ icon: Icon = Inbox, emoji, title, description, hint, actionLabel, onAction, compact = false, className = '', animated = false }: any) => (
+  <div className={`flex flex-col items-center justify-center px-4 text-center ${compact ? 'py-6' : 'py-10'} ${className}`}>
+    <div className={`relative mb-3 ${animated ? 'animate-pulse' : ''}`}>
       {/* Decorative glow ring */}
       <div className="absolute inset-0 rounded-full bg-[#00D4FF]/5 blur-xl scale-150 pointer-events-none" />
-      <div className="relative w-16 h-16 rounded-2xl bg-[#0B0F19] border border-gray-800 flex items-center justify-center shadow-xl">
-        <Icon size={28} className="text-gray-600" />
+      <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-white/[0.04] border border-white/[0.07] flex items-center justify-center">
+        {emoji ? <span className="text-2xl sm:text-3xl select-none leading-none">{emoji}</span> : <Icon size={26} className="text-gray-500" />}
       </div>
     </div>
-    <p className="font-bold text-base sm:text-lg text-white mb-1">{title}</p>
-    {description && <p className="text-sm text-gray-500 max-w-sm leading-relaxed">{description}</p>}
+    <p className="font-semibold text-sm sm:text-base text-gray-100 mb-1">{title}</p>
+    {(description || hint) && <p className="text-xs sm:text-sm text-gray-500 max-w-sm leading-relaxed">{description || hint}</p>}
+    {actionLabel && onAction && (
+      <button
+        type="button"
+        onClick={onAction}
+        className="mt-4 px-4 py-2 min-h-[40px] rounded-xl text-xs font-semibold text-cyan-300 bg-cyan-400/10 border border-cyan-400/20 hover:bg-cyan-400/15 active:scale-95 transition-all"
+      >
+        {actionLabel}
+      </button>
+    )}
   </div>
 );
 
@@ -1370,15 +1433,15 @@ function ForcePasswordChangeScreen({ user, db, setDb, setCurrentUser, showToast,
 // Aset & gaya halaman login (dari mockup)
 const LOGIN_BG = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNDgxIiBoZWlnaHQ9IjE0ODQiIHZpZXdCb3g9IjAgMCAyNDgxIDE0ODQiIHByZXNlcnZlQXNwZWN0UmF0aW89Im5vbmUiPgo8ZGVmcz4KPGxpbmVhckdyYWRpZW50IGlkPSJvIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agc3RvcC1jb2xvcj0iIzBiNTJiOCIvPjxzdG9wIG9mZnNldD0iLjU1IiBzdG9wLWNvbG9yPSIjMDkzYThlIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMDQxMjMwIi8+PC9saW5lYXJHcmFkaWVudD4KPGxpbmVhckdyYWRpZW50IGlkPSJjIiB4MT0iMCIgeTE9IjEiIHgyPSIxIiB5Mj0iMCI+PHN0b3Agc3RvcC1jb2xvcj0iIzA2Mjg2OCIvPjxzdG9wIG9mZnNldD0iLjUiIHN0b3AtY29sb3I9IiMwOTQwOWMiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMwZDU4YzIiLz48L2xpbmVhckdyYWRpZW50Pgo8bGluZWFyR3JhZGllbnQgaWQ9InMiIHgxPSIwIiB5MT0iMCIgeDI9IjAiIHkyPSIxIj48c3RvcCBzdG9wLWNvbG9yPSIjMzVkNmZmIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMDA3N2U2Ii8+PC9saW5lYXJHcmFkaWVudD4KPGxpbmVhckdyYWRpZW50IGlkPSJzMiIgeDE9IjEiIHkxPSIwIiB4Mj0iMCIgeTI9IjEiPjxzdG9wIHN0b3AtY29sb3I9IiMyZmM5ZmMiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMwNTY4YzQiLz48L2xpbmVhckdyYWRpZW50Pgo8ZmlsdGVyIGlkPSJiIiB4PSItMjAlIiB5PSItMjAlIiB3aWR0aD0iMTQwJSIgaGVpZ2h0PSIxNDAlIj48ZmVHYXVzc2lhbkJsdXIgc3RkRGV2aWF0aW9uPSIzMCIvPjwvZmlsdGVyPgo8ZmlsdGVyIGlkPSJmIiB4PSItMjAlIiB5PSItMzAwJSIgd2lkdGg9IjE0MCUiIGhlaWdodD0iNzAwJSI+PGZlR2F1c3NpYW5CbHVyIHN0ZERldmlhdGlvbj0iNyIvPjwvZmlsdGVyPgo8Y2xpcFBhdGggaWQ9ImsiPjxyZWN0IHg9IjMxOCIgeT0iMTkyIiB3aWR0aD0iMTg2NSIgaGVpZ2h0PSIxMTA4Ii8+PC9jbGlwUGF0aD4KPC9kZWZzPgo8cmVjdCB3aWR0aD0iMjQ4MSIgaGVpZ2h0PSIxNDg0IiBmaWxsPSJ1cmwoI28pIi8+CjxyZWN0IHg9IjMyMiIgeT0iMjA2IiB3aWR0aD0iMTg3NSIgaGVpZ2h0PSIxMTIwIiBmaWxsPSIjMDIwZTJjIiBvcGFjaXR5PSIuNTUiIGZpbHRlcj0idXJsKCNiKSIvPgo8cmVjdCB4PSIzMTgiIHk9IjE5MiIgd2lkdGg9IjE4NjUiIGhlaWdodD0iMTEwOCIgZmlsbD0idXJsKCNjKSIvPgo8ZyBvcGFjaXR5PSIuNzQiPjxnIGZpbGw9IiNjZmUwZjAiIHN0cm9rZT0iI2NmZTBmMCIgc3Ryb2tlLXdpZHRoPSIyNDIiPjxwYXRoIGQ9Ik00MzcgNzIwTC0xMjYzIDI0MjAiLz48Y2lyY2xlIGN4PSI0MzciIGN5PSI3MjAiIHI9IjEyMSIgc3Ryb2tlPSJub25lIi8+PHBhdGggZD0iTTc3MyA3MjBMLTkyNyAyNDIwIi8+PGNpcmNsZSBjeD0iNzczIiBjeT0iNzIwIiByPSIxMjEiIHN0cm9rZT0ibm9uZSIvPjxwYXRoIGQ9Ik05MjYgOTA3TC03NzQgMjYwNyIvPjxjaXJjbGUgY3g9IjkyNiIgY3k9IjkwNyIgcj0iMTIxIiBzdHJva2U9Im5vbmUiLz48cGF0aCBkPSJNMTI0MyA3NjhMLTQ1NyAyNDY4Ii8+PGNpcmNsZSBjeD0iMTI0MyIgY3k9Ijc2OCIgcj0iMTIxIiBzdHJva2U9Im5vbmUiLz48cGF0aCBkPSJNMTMzNiAxMDEyTC0zNjQgMjcxMiIvPjxjaXJjbGUgY3g9IjEzMzYiIGN5PSIxMDEyIiByPSIxMjEiIHN0cm9rZT0ibm9uZSIvPjxwYXRoIGQ9Ik0xNDEyIDEyNzBMLTI4OCAyOTcwIi8+PGNpcmNsZSBjeD0iMTQxMiIgY3k9IjEyNzAiIHI9IjEyMSIgc3Ryb2tlPSJub25lIi8+PHBhdGggc3Ryb2tlPSJub25lIiBkPSJNMzUwIDkwMEwxMTUwIDgwMEwxMzUwIDExMDBMMTMwMCAxNTAwSDBWMTE1MFoiLz48L2c+PC9nPgo8ZyBjbGlwLXBhdGg9InVybCgjaykiIG9wYWNpdHk9Ii4yMiI+PGcgZmlsbD0iIzNmNzJiNCIgc3Ryb2tlPSIjM2Y3MmI0IiBzdHJva2Utd2lkdGg9IjI0MiI+PHBhdGggZD0iTTQzNyA3MjBMLTEyNjMgMjQyMCIvPjxjaXJjbGUgY3g9IjQzNyIgY3k9IjcyMCIgcj0iMTIxIiBzdHJva2U9Im5vbmUiLz48cGF0aCBkPSJNNzczIDcyMEwtOTI3IDI0MjAiLz48Y2lyY2xlIGN4PSI3NzMiIGN5PSI3MjAiIHI9IjEyMSIgc3Ryb2tlPSJub25lIi8+PHBhdGggZD0iTTkyNiA5MDdMLTc3NCAyNjA3Ii8+PGNpcmNsZSBjeD0iOTI2IiBjeT0iOTA3IiByPSIxMjEiIHN0cm9rZT0ibm9uZSIvPjxwYXRoIGQ9Ik0xMjQzIDc2OEwtNDU3IDI0NjgiLz48Y2lyY2xlIGN4PSIxMjQzIiBjeT0iNzY4IiByPSIxMjEiIHN0cm9rZT0ibm9uZSIvPjxwYXRoIGQ9Ik0xMzM2IDEwMTJMLTM2NCAyNzEyIi8+PGNpcmNsZSBjeD0iMTMzNiIgY3k9IjEwMTIiIHI9IjEyMSIgc3Ryb2tlPSJub25lIi8+PHBhdGggZD0iTTE0MTIgMTI3MEwtMjg4IDI5NzAiLz48Y2lyY2xlIGN4PSIxNDEyIiBjeT0iMTI3MCIgcj0iMTIxIiBzdHJva2U9Im5vbmUiLz48cGF0aCBzdHJva2U9Im5vbmUiIGQ9Ik0zNTAgOTAwTDExNTAgODAwTDEzNTAgMTEwMEwxMzAwIDE1MDBIMFYxMTUwWiIvPjwvZz48L2c+CjxnIGZpbGw9IiNjM2Q2ZWEiPjxlbGxpcHNlIGN4PSIxMTIwIiBjeT0iNTkxIiByeD0iNjQiIHJ5PSI0NyIvPjxwYXRoIGQ9Ik0xMTM4IDYyNlExMTY1IDY0MyAxMTg1IDY0N1ExMTgzIDYzMSAxMTcyIDYxM1oiLz48L2c+PGNpcmNsZSBjeD0iMTA4NCIgY3k9IjU5MSIgcj0iNiIgZmlsbD0iIzRmNzRhOCIvPjxjaXJjbGUgY3g9IjExMTkiIGN5PSI1OTEiIHI9IjYiIGZpbGw9IiM0Zjc0YTgiLz48Y2lyY2xlIGN4PSIxMTUzIiBjeT0iNTkxIiByPSI2IiBmaWxsPSIjNGY3NGE4Ii8+PGcgZmlsbD0iI2MzZDZlYSI+PGVsbGlwc2UgY3g9IjY0NiIgY3k9Ijg3MSIgcng9IjYwIiByeT0iNDQiLz48cGF0aCBkPSJNNjY0IDkwM1E2ODcgOTE5IDcwNyA5MjNRNzA1IDkwNyA2OTQgODkzWiIvPjwvZz48Y2lyY2xlIGN4PSI2MTMiIGN5PSI4NzEiIHI9IjYiIGZpbGw9IiM0Zjc0YTgiLz48Y2lyY2xlIGN4PSI2NDUiIGN5PSI4NzEiIHI9IjYiIGZpbGw9IiM0Zjc0YTgiLz48Y2lyY2xlIGN4PSI2NzciIGN5PSI4NzEiIHI9IjYiIGZpbGw9IiM0Zjc0YTgiLz4KPGcgZmlsbD0iIzEzMjQ1NyIgb3BhY2l0eT0iLjUiIGZpbHRlcj0idXJsKCNmKSI+PGVsbGlwc2UgY3g9IjYxMCIgY3k9IjExNTAiIHJ4PSIxOTUiIHJ5PSIxMCIvPjxlbGxpcHNlIGN4PSI5OTAiIGN5PSIxMTYwIiByeD0iMTkwIiByeT0iMTEiLz48ZWxsaXBzZSBjeD0iMTI1MCIgY3k9IjExNDgiIHJ4PSIxMDUiIHJ5PSIxMCIvPjwvZz4KCjwhLS0gbW9uaXRvciAtLT4KPHJlY3QgeD0iNzgzIiB5PSI4MzgiIHdpZHRoPSI0MTciIGhlaWdodD0iMjYyIiByeD0iMTgiIGZpbGw9IiM0NjNmODUiLz4KPHBhdGggZD0iTTc4MyAxMDc0SDEyMDBWMTA4NFExMjAwIDExMDAgMTE4MiAxMTAwSDgwMVE3ODMgMTEwMCA3ODMgMTA4NFoiIGZpbGw9IiNmN2RjZTEiLz4KPHJlY3QgeD0iNzkzIiB5PSI4NDgiIHdpZHRoPSIzOTgiIGhlaWdodD0iMjE4IiByeD0iNiIgZmlsbD0iI2IyZTBlMCIvPgo8Y2lyY2xlIGN4PSI5OTEiIGN5PSIxMDg3IiByPSI3IiBmaWxsPSIjNWIzZjk3Ii8+CjxwYXRoIGQ9Ik05NzYgMTEwMEgxMDA3VjExNDFIOTc2Wk05MDAgMTE1NUM5MTUgMTEzNCAxMDY4IDExMzQgMTA4MyAxMTU1WiIgZmlsbD0iIzQ2M2Y4MCIvPgo8Y2lyY2xlIGN4PSI4NjEiIGN5PSI4OTAiIHI9IjE1IiBmaWxsPSIjZmZmIi8+PHBhdGggZD0iTTgzOCA5MzVWOTI1UTgzOCA5MTEgODUyIDkxMUg4NzFRODg1IDkxMSA4ODUgOTI1VjkzNVoiIGZpbGw9IiNmZmYiLz4KPHBhdGggZD0iTTkzNyA4NzRIMTA0OE0xMDY0IDg3NEgxMDk4TTExMTQgODc0SDExNTZNOTM3IDg4OUgxMDA2TTEwMjUgODg5SDEwNTlNMTA4MCA4ODlIMTEyM005MzcgOTA1SDEwMzBNMTA0NiA5MDVIMTA5ME0xMTA1IDkwNUgxMTQ5TTkzNyA5MThIMTA0OE0xMDY0IDkxOEgxMDk4TTExMTQgOTE4SDExNTZNOTM3IDkzM0gxMDA2TTEwMjUgOTMzSDEwNTlNMTA4MCA5MzNIMTEyM005MzcgOTQ5SDEwMzBNMTA0NiA5NDlIMTA5ME0xMTA1IDk0OUgxMTQ5TTkzNyA5NjNIMTA0OE0xMDY0IDk2M0gxMDk4TTExMTQgOTYzSDExNTZNOTM3IDk3OEgxMDA2TTEwMjUgOTc4SDEwNTlNMTA4MCA5NzhIMTEyM005MzcgOTk0SDEwMzBNMTA0NiA5OTRIMTA5ME0xMTA1IDk5NEgxMTQ5TTkzNyAxMDA3SDEwNDhNMTA2NCAxMDA3SDEwOThNMTExNCAxMDA3SDExNTZNOTM3IDEwMjJIMTAwNk0xMDI1IDEwMjJIMTA1OU0xMDgwIDEwMjJIMTEyM005MzcgMTAzOEgxMDMwTTEwNDYgMTAzOEgxMDkwTTExMDUgMTAzOEgxMTQ5IiBzdHJva2U9IiM1MTVhOWIiIHN0cm9rZS13aWR0aD0iNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+Cgo8IS0tIHBlcmVtcHVhbiAtLT4KPHBhdGggZD0iTTc0MiAxMTEyQzcxMiAxMTAwIDY5MCAxMDg0IDY2MiAxMDY3UTYzMiAxMDUyIDYwNCAxMDcwTDUzMCAxMTIyTDU0OCAxMTQyTDYxNiAxMDk4UTYzMiAxMDg4IDY1MCAxMDk4TDcxMiAxMTQwWiIgZmlsbD0iIzJkMzE4NCIvPgo8cGF0aCBkPSJNNTMyIDExMjBMNTUwIDExNDJMNTM0IDExNTBRNTE4IDExNDggNTEwIDExMzJMNTA2IDExMjJRNTE4IDExMjggNTMyIDExMjBaIiBmaWxsPSIjMTQxYTQ3Ii8+CjxwYXRoIGQ9Ik03MzcgOTUxUTc0OCA5NDYgNzYwIDk1NUw3NjIgOTkyTDc0MiA5OTRMNzQzIDk4MFE3MzQgOTgwIDczNSA5NzNMNzMxIDk2OUw3MzcgOTYyWiIgZmlsbD0iI2ZiZDVlMCIvPgo8cGF0aCBkPSJNNzMzIDk1MlE3MzQgOTM2IDc1MiA5MzhRNzcyIDk0MCA3NzQgOTY4UTc3OCAxMDA4IDc5NCAxMDQwTDc4MCAxMDUwUTc2NiAxMDIwIDc2MiA5OTRRNzUyIDk4NiA3NTUgOTcwUTc1NCA5NTggNzQ4IDk1NVE3NDAgOTU2IDczMyA5NTJaIiBmaWxsPSIjMTQxYTQ3Ii8+CjxwYXRoIGQ9Ik03NTIgOTk2TDc1NiAxMDIwQzcyMiAxMDM2IDY5MCAxMDQzIDY2MCAxMDQ0UTYyOCAxMDQ1IDU5OCAxMDQxTDU5OSAxMDI5UTY0MCAxMDMyIDY3NSAxMDI0UTcwOCAxMDE1IDc1MiA5OTZaIiBmaWxsPSIjMGI3NGM2Ii8+CjxwYXRoIGQ9Ik03NDYgOTkwUTc2NiA5ODAgNzc2IDk5N1E3ODcgMTAxNiA3ODYgMTA0OEw3NzYgMTEzMEw3MjAgMTExOVE3MzEgMTA5MCA3MzMgMTA2MlE3MzIgMTA1NCA3MjcgMTA0OFE3MTkgMTA0MCA3MjMgMTAzMlE3MzUgMTAxNSA3MzcgOTk5UTczOSA5OTMgNzQ2IDk5MFoiIGZpbGw9InVybCgjcykiLz4KPHBhdGggZD0iTTU5OSAxMDI5TDU4OCAxMDI3UTU4MCAxMDIyIDU3NSAxMDI1UTU3MyAxMDMyIDU4MiAxMDM2TDU5OCAxMDQwWiIgZmlsbD0iI2ZiZDVlMCIvPgo8cGF0aCBkPSJNNTc4IDEwMTVINTg0TDYwMCAxMDYySDY1MFYxMDcwSDU5NVoiIGZpbGw9IiMxNDFhNDciLz4KPHBhdGggZD0iTTQ4OSAxMTI4QzU0MCAxMTE3IDU3NSAxMTA4IDYxNSAxMTA3QzY2NSAxMTA1IDY5MCAxMTE4IDcyMiAxMTE4TDc3NiAxMTI4Qzc2NSAxMTQ4IDc1MCAxMTU0IDcyNSAxMTUyQzY4MCAxMTQ1IDY1MCAxMTMyIDYwMCAxMTMwQzU2MCAxMTI4IDUzMCAxMTM2IDQ5MSAxMTQzWiIgZmlsbD0iIzQzNGE5ZSIvPgo8cGF0aCBkPSJNNDUyIDExMTRRNDYyIDExMTcgNDcyIDExMzBMNDkwIDExMjdMNDkzIDExNDNMNDY2IDExNDdRNDUyIDExMzQgNDUyIDExMTRaIiBmaWxsPSIjMTQxYTQ3Ii8+CjxwYXRoIGQ9Ik02NDEgMTA1NVE2MzIgMTA1MSA2MjQgMTA1NUw2MDkgMTA2M1E2MDggMTA2NiA2MTMgMTA2Nkw2MjIgMTA2NEw2MzYgMTA2N1oiIGZpbGw9IiNmYmQ1ZTAiLz4KPHBhdGggZD0iTTc1MyA5OTZDNzYwIDk4NyA3NzUgOTkyIDc3MyAxMDA2Qzc2MCAxMDMyIDc0NSAxMDYwIDcyOCAxMDc0QzcxOCAxMDg0IDcwNiAxMDg1IDY5NCAxMDgyUTY2NCAxMDc2IDYzNSAxMDY3TDY0MCAxMDU1UTY3MiAxMDY4IDY5NyAxMDcxUTcwOCAxMDcyIDcxNiAxMDYyQzczMCAxMDQyIDc0MSAxMDE4IDc1MyA5OTZaIiBmaWxsPSJ1cmwoI3MyKSIvPgo8IS0tIGxha2ktbGFraSAtLT4KPHBhdGggZD0iTTEyNjIgODU3QzEzMDAgOTA1IDEzMjAgOTMwIDEzMTggOTY1QzEzMTUgMTAwNSAxMjcwIDEwMzIgMTIyMiAxMDY0TDEyMTIgMTA0N0MxMjUwIDEwMjIgMTI4MyA5OTcgMTI4MyA5NzBDMTI4MyA5NDUgMTI2MiA5MTUgMTIzNSA4NzJaIiBmaWxsPSIjMmQzMTg0Ii8+CjxwYXRoIGQ9Ik0xMjEzIDg3NkwxMjU4IDg1OUMxMjkwIDk0MCAxMzEyIDEwMDUgMTMxMCAxMDYwUTEzMTAgMTEwMCAxMzA1IDExMzJMMTI4NSAxMTMwUTEyOTIgMTA2MCAxMjc1IDEwMTBDMTI2MCA5NjUgMTIzMiA5MTUgMTIxMyA4NzZaIiBmaWxsPSIjNDM0YTllIi8+CjxwYXRoIGQ9Ik0xMTk3IDEwNTRMMTIxNCAxMDQ3TDEyMjMgMTA2NFExMjE0IDEwNzAgMTIxNCAxMTAwUTEyMDggMTEwNCAxMjA1IDEwODhMMTIwNCAxMDY2Wk0xMjg1IDExMjRMMTMwNiAxMTI4UTEzMTUgMTE0MCAxMzM0IDExNDNRMTM0MCAxMTUwIDEzMjYgMTE1MEwxMzAwIDExNDJMMTI5NSAxMTQ3SDEyODVaIiBmaWxsPSIjMTQxYTQ3Ii8+CjxwYXRoIGQ9Ik0xMTkzIDY5OEgxMjIwTDEyMTggNzEyTDEyMTAgNzIySDExOTNaIiBmaWxsPSIjZmJkNWUwIi8+CjxwYXRoIGQ9Ik0xMjAwIDY3MEgxMjI2TDEyMjQgNjkwTDEyMjggNzAwTDEyMjEgNzAzTDEyMTkgNzExUTEyMDYgNzEzIDExOTggNzAzWiIgZmlsbD0iI2ZiZDVlMCIvPgo8cGF0aCBkPSJNMTE5MyA3MDBRMTE4NCA2NjggMTIwMCA2NjJRMTIxMiA2NTcgMTIyMCA2NjJRMTIzMiA2NjAgMTIzNCA2NjRRMTIzMiA2NzggMTIxNyA2NzVRMTIxNCA2ODAgMTIwOSA2ODFMMTIwNiA2OTBRMTIwMiA2ODIgMTIwMCA2OTRaIiBmaWxsPSIjMTQxYTQ3Ii8+CjxwYXRoIGQ9Ik0xMTc4IDcyNVExMjAwIDcxMiAxMjE2IDcyOFExMjMyIDc5MCAxMjY1IDg1OEwxMjEwIDg4MFExMTkyIDgzMCAxMTg1IDgwMFExMTcwIDc1MCAxMTc4IDcyNVoiIGZpbGw9InVybCgjcykiLz4KPHBhdGggZD0iTTEzMDIgNzM2TDEzMDcgNzQwTDEyNjIgODAwTDEyNTcgNzk2WiIgZmlsbD0iIzE0MWE0NyIvPgo8cGF0aCBkPSJNMTE3NiA3NTJRMTE1OCA3OTAgMTE1MyA4MjJRMTE0OCA4NDggMTE3MiA4NDZRMTIwNSA4NDIgMTI4MyA3OTRRMTI5MiA3ODAgMTI5MCA3NjZMMTI3NCA3ODJMMTI3MCA3ODhMMTI2MiA4MDBRMTIyMCA4MjAgMTE4MCA4MjhRMTE3MCA4MjggMTE3NiA4MDVMMTE5NiA3NzBaIiBmaWxsPSIjZmJkNWUwIi8+CjxwYXRoIGQ9Ik0xMTc4IDczNVExMTk2IDcxNiAxMjEyIDcyOFExMjE0IDc0NSAxMTkyIDc3MlExMTc0IDc3NCAxMTcyIDc1OFoiIGZpbGw9IiMwYTlkZjAiLz4KPC9zdmc+';
 const LOGIN_CSS = `
-@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap');
-.ecgl{position:relative;min-height:100vh;min-height:100dvh;width:100%;overflow-x:hidden;color:#fff;font-family:'Poppins',sans-serif;background:linear-gradient(165deg,#0a3d91 0%,#072a66 38%,#051126 72%)}
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap');
+.ecgl{position:relative;min-height:100vh;min-height:100dvh;width:100%;overflow-x:hidden;color:#fff;font-family:'Plus Jakarta Sans',sans-serif;background:linear-gradient(165deg,#0a3d91 0%,#072a66 38%,#051126 72%)}
 .ecgl *{box-sizing:border-box}
 .ecgl h1,.ecgl h2,.ecgl p{margin:0}
 .ecgl-bg{position:absolute;inset:0;pointer-events:none;opacity:.2;background:url(${LOGIN_BG}) -112px 100%/841px auto no-repeat;-webkit-mask-image:linear-gradient(to bottom,transparent 40%,#000 70%);mask-image:linear-gradient(to bottom,transparent 40%,#000 70%)}
 .ecgl-layer{position:relative;display:flex;flex-direction:column;gap:20px;max-width:430px;margin:0 auto;padding:24px 20px 28px}
 .ecgl-lang{align-self:flex-end;display:flex;align-items:center;gap:4px;padding:4px;border-radius:999px;background:rgba(5,17,38,.6);border:1px solid rgba(148,163,184,.35)}
 .ecgl-lang span{padding:0 8px 0 10px;font-weight:600;font-size:11px}
-.ecgl-lang button{border:0;cursor:pointer;font:600 12px/1 'Poppins',sans-serif;padding:8px 12px;min-height:32px;border-radius:999px;background:transparent;color:#fff}
+.ecgl-lang button{border:0;cursor:pointer;font:600 12px/1 'Plus Jakarta Sans',sans-serif;padding:8px 12px;min-height:32px;border-radius:999px;background:transparent;color:#fff}
 .ecgl-lang button[aria-pressed=true]{background:#00c2ff;color:#051126}
 .ecgl .ecgl-brand{font-weight:800;font-size:12px;letter-spacing:.25em;text-transform:uppercase;color:#00c2ff}
 .ecgl .ecgl-hl{font-weight:700;font-size:28px;line-height:1.15}
@@ -1391,7 +1454,7 @@ const LOGIN_CSS = `
 .ecgl-pill{position:relative;height:52px;margin-bottom:14px;border-radius:999px;background:rgba(5,17,38,.7);border:1px solid rgba(148,163,184,.4)}
 .ecgl-pill:focus-within{outline:2px solid #00c2ff;outline-offset:2px}
 .ecgl-pill>svg{position:absolute;left:18px;top:50%;width:22px;height:22px;transform:translateY(-50%);fill:#00c2ff}
-.ecgl .ecgl-pill input{width:100%;height:100%;padding:0 54px 0 52px;border:0;outline:0;box-shadow:none;background:transparent;border-radius:999px;font:400 16px/1 'Poppins',sans-serif;color:#fff}
+.ecgl .ecgl-pill input{width:100%;height:100%;padding:0 54px 0 52px;border:0;outline:0;box-shadow:none;background:transparent;border-radius:999px;font:400 16px/1 'Plus Jakarta Sans',sans-serif;color:#fff}
 .ecgl-pill input::placeholder{color:#a3b0c4;opacity:1}
 .ecgl-pill input:-webkit-autofill{-webkit-text-fill-color:#fff;transition:background-color 99999s}
 .ecgl-eye{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:40px;height:40px;display:flex;align-items:center;justify-content:center;border:0;padding:0;background:none;color:#fff;cursor:pointer}
@@ -1407,7 +1470,7 @@ const LOGIN_CSS = `
 .ecgl a:hover{text-decoration:underline}
 .ecgl a.ecgl-accent{color:#00c2ff;font-weight:600}
 .ecgl-row a{font-size:13px}
-.ecgl-btn{width:100%;height:52px;display:flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:12px;background:#00c2ff;color:#051126;font:700 16px/1 'Poppins',sans-serif;cursor:pointer}
+.ecgl-btn{width:100%;height:52px;display:flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:12px;background:#00c2ff;color:#051126;font:700 16px/1 'Plus Jakarta Sans',sans-serif;cursor:pointer}
 .ecgl-btn:hover{background:#00a3d9}
 .ecgl-btn:disabled{opacity:.7;cursor:not-allowed}
 .ecgl-btn:focus-visible,.ecgl-eye:focus-visible,.ecgl-lang button:focus-visible{outline:2px solid #fff;outline-offset:2px}
@@ -1566,20 +1629,120 @@ function LoginScreen({ onLogin, isDbLoaded = true, language = 'en', setLanguage 
   );
 }
 
-const KPICard = ({ title, value, subtext, icon: Icon, colorClass, onClick }: any) => (
-    <Card onClick={onClick} className="cursor-pointer active:scale-95 transition-transform border-t-4 border-t-[#00D4FF] h-full">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <p className="text-gray-400 text-xs sm:text-sm font-medium mb-1 truncate" title={title}>{title}</p>
-          <h3 className="text-xl sm:text-2xl lg:text-3xl font-bold text-white mb-0.5 break-words leading-tight">{value}</h3>
-          {subtext && <p className="text-xs text-gray-500 truncate" title={subtext}>{subtext}</p>}
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Angka naik perlahan. Hanya untuk angka murni atau berakhiran % / h; teks lain tampil apa adanya.
+const CountUp = ({ value, duration = 800 }: any) => {
+  let parsed: { n: number; suffix: string } | null = null;
+  if (typeof value === 'number' && isFinite(value)) parsed = { n: value, suffix: '' };
+  else if (typeof value === 'string') {
+    const m = value.trim().match(/^(\d+(?:\.\d+)?)(%|h)?$/);
+    if (m) parsed = { n: parseFloat(m[1]), suffix: m[2] || '' };
+  }
+  const target = parsed ? parsed.n : 0;
+  const [display, setDisplay] = useState(0);
+  const fromRef = useRef(0);
+
+  useEffect(() => {
+    if (!parsed) return;
+    if (prefersReducedMotion()) { setDisplay(target); fromRef.current = target; return; }
+    const from = fromRef.current;
+    const start = performance.now();
+    let raf = 0;
+    const tick = (t: number) => {
+      const p = Math.min(1, (t - start) / duration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      const cur = from + (target - from) * eased;
+      setDisplay(cur);
+      fromRef.current = cur;
+      if (p < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [target, parsed ? 1 : 0]);
+
+  if (!parsed) return <>{value}</>;
+  const decimals = Number.isInteger(target) ? 0 : 1;
+  return <>{display.toFixed(decimals)}{parsed.suffix}</>;
+};
+
+// Cincin progres SVG tanpa library. Warna mengikuti text-* pada pembungkus (currentColor).
+const ProgressRing = ({ percent = 0, size = 52, stroke = 5, className = '', children }: any) => {
+  const p = Math.max(0, Math.min(100, Number(percent) || 0));
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  const [offset, setOffset] = useState(prefersReducedMotion() ? c * (1 - p / 100) : c);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setOffset(c * (1 - p / 100)));
+    return () => cancelAnimationFrame(id);
+  }, [p, c]);
+  return (
+    <div className={`relative shrink-0 ${className}`} style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="currentColor" strokeOpacity="0.15" strokeWidth={stroke} />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinecap="round"
+          strokeDasharray={c} strokeDashoffset={offset} style={{ transition: 'stroke-dashoffset 900ms cubic-bezier(.22,1,.36,1)' }} />
+      </svg>
+      <div className="absolute inset-0 flex items-center justify-center">{children}</div>
+    </div>
+  );
+};
+
+const Skeleton = ({ className = '' }: any) => (
+  <div className={`ecg-shimmer rounded-xl bg-white/[0.05] ${className}`} aria-hidden="true" />
+);
+
+const KPI_TONES: Record<string, { chip: string; glow: string; ring: string; edge: string }> = {
+  cyan:    { chip: 'bg-cyan-400/10 text-cyan-300 ring-cyan-400/20',          glow: 'from-cyan-400/[0.08]',    ring: 'text-cyan-300',    edge: '!border-t-2 !border-t-cyan-400/70' },
+  emerald: { chip: 'bg-emerald-400/10 text-emerald-300 ring-emerald-400/20', glow: 'from-emerald-400/[0.08]', ring: 'text-emerald-300', edge: '!border-t-2 !border-t-emerald-400/70' },
+  amber:   { chip: 'bg-amber-400/10 text-amber-300 ring-amber-400/20',       glow: 'from-amber-400/[0.08]',   ring: 'text-amber-300',   edge: '!border-t-2 !border-t-amber-400/70' },
+  violet:  { chip: 'bg-violet-400/10 text-violet-300 ring-violet-400/20',    glow: 'from-violet-400/[0.08]',  ring: 'text-violet-300',  edge: '!border-t-2 !border-t-violet-400/70' },
+  rose:    { chip: 'bg-rose-400/10 text-rose-300 ring-rose-400/20',          glow: 'from-rose-400/[0.08]',    ring: 'text-rose-300',    edge: '!border-t-2 !border-t-rose-400/70' },
+  teal:    { chip: 'bg-teal-400/10 text-teal-300 ring-teal-400/20',          glow: 'from-teal-400/[0.08]',    ring: 'text-teal-300',    edge: '!border-t-2 !border-t-teal-400/70' },
+};
+
+// Memetakan colorClass lama (mis. "bg-emerald-500") ke tone lembut, sehingga semua pemanggil KPICard tetap berfungsi.
+const resolveKpiTone = (colorClass: string = '') => {
+  if (/emerald|green|lime/.test(colorClass)) return 'emerald';
+  if (/amber|yellow|orange/.test(colorClass)) return 'amber';
+  if (/purple|violet|indigo|fuchsia|pink/.test(colorClass)) return 'violet';
+  if (/rose|red/.test(colorClass)) return 'rose';
+  if (/teal/.test(colorClass)) return 'teal';
+  return 'cyan';
+};
+
+const KPICard = ({ title, value, subtext, icon: Icon, colorClass = '', tone, progress, onClick }: any) => {
+  const t = KPI_TONES[tone || resolveKpiTone(colorClass)] || KPI_TONES.cyan;
+  const hasRing = progress !== undefined && progress !== null && isFinite(Number(progress));
+  // Mobile: ikon kecil di samping judul (judul boleh 2 baris), angka besar di bawah.
+  // Desktop (sm+): tata letak lama (judul + angka di kiri, ikon di kanan).
+  return (
+    <Card onClick={onClick} className={`relative overflow-hidden h-full active:scale-[0.98] !p-3.5 sm:!p-5 ${t.edge}`}>
+      {/* Garis tipis di atas card, warnanya mengikuti tone (cyan=netral, emerald=baik, amber=perhatian, rose=kritis, violet=gamifikasi) agar bisa discan cepat tanpa baca angka */}
+      <div className={`pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b ${t.glow} to-transparent`}></div>
+      <div className="relative grid grid-cols-[auto_1fr] sm:grid-cols-[1fr_auto] items-center sm:items-start gap-x-2.5 sm:gap-x-3 gap-y-1.5 sm:gap-y-0">
+        <div className="col-start-1 row-start-1 sm:col-start-2 sm:row-span-3 shrink-0">
+          {hasRing ? (
+            <ProgressRing percent={progress} size={44} stroke={5} className={t.ring}>
+              <Icon size={16} />
+            </ProgressRing>
+          ) : (
+            <div className={`p-2 sm:p-2.5 rounded-xl ring-1 ${t.chip}`}>
+              <Icon size={18} className="sm:hidden" />
+              <Icon size={20} className="hidden sm:block" />
+            </div>
+          )}
         </div>
-        <div className={`p-2.5 sm:p-3 rounded-xl shrink-0 ${colorClass}`}>
-          <Icon size={22} className="text-white sm:w-6 sm:h-6" />
-        </div>
+        <p className="col-start-2 row-start-1 sm:col-start-1 min-w-0 text-gray-400 text-xs sm:text-sm font-medium leading-tight sm:mb-1.5 line-clamp-2" title={title}>{title}</p>
+        <h3 className="col-span-2 row-start-2 sm:col-span-1 sm:col-start-1 min-w-0 text-2xl sm:text-2xl lg:text-3xl font-bold text-white break-words leading-tight tracking-tight tabular-nums">
+          <CountUp value={value} />
+        </h3>
+        {subtext && <p className="col-span-2 row-start-3 sm:col-span-1 sm:col-start-1 min-w-0 text-xs text-gray-400 sm:text-gray-500 leading-snug sm:mt-0.5 line-clamp-2" title={subtext}>{subtext}</p>}
       </div>
     </Card>
   );
+};
 
 // REPLACE THIS SECTION: DateTime Display Component
 // Alasan: Mengurangi margin atas (mt-3) agar lebih merapat dengan teks sapaan dan ukuran tombol lebih ringkas di layar kecil.
@@ -1601,26 +1764,26 @@ const DateTimeDisplay = ({ language = 'en' }: any) => {
     };
   }, []);
 
-  const dateOptions: Intl.DateTimeFormatOptions = { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' };
+  const dateOptions: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' };
   const timeOptions: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit', hour12: true };
 
   return (
-    <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2.5 mt-3 text-gray-300 font-medium w-full">
-      <div className="flex items-center gap-2 bg-[#0A0E17]/80 backdrop-blur-md px-3.5 py-2 rounded-xl border border-gray-700/50 text-xs sm:text-sm shadow-md hover:border-gray-600 transition-all w-full sm:w-auto">
-        <CalendarIcon size={14} className="text-[#3B82F6]" />
-        <span className="tracking-wide">{now.toLocaleDateString(language === 'id' ? 'id-ID' : 'en-US', dateOptions)}</span>
+    <>
+      <div className="inline-flex items-center gap-1.5 bg-white/[0.04] border border-white/[0.07] px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full text-xs sm:text-[13px] text-gray-300 font-medium">
+        <CalendarIcon size={13} className="text-violet-300" />
+        <span>{now.toLocaleDateString(language === 'id' ? 'id-ID' : 'en-US', dateOptions)}</span>
       </div>
-      <div className="flex items-center gap-2 bg-[#00D4FF]/10 backdrop-blur-md text-[#00D4FF] px-3.5 py-2 rounded-xl border border-[#00D4FF]/20 text-xs sm:text-sm shadow-[0_4px_12px_rgba(0,212,255,0.05)] font-bold tracking-wider hover:bg-[#00D4FF]/15 transition-all w-full sm:w-auto">
-        <Clock size={14} />
+      <div className="inline-flex items-center gap-1.5 bg-cyan-400/10 border border-cyan-400/20 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full text-xs sm:text-[13px] text-cyan-200 font-semibold tabular-nums">
+        <Clock size={13} />
         <span>{now.toLocaleTimeString(language === 'id' ? 'id-ID' : 'en-US', timeOptions)}</span>
       </div>
-    </div>
+    </>
   );
 };
 
 // REPLACE THIS SECTION: Fetch data asli dari Open-Meteo & Layout Baru
 // Alasan: Menghapus fixed min-width yang memaksa ruang kosong berlebih. Menggunakan w-full, h-full, dan justify-between agar menyesuaikan tinggi kontainer secara otomatis dan vertikalnya selaras.
-const WeatherWidget = ({ language = 'en' }: any) => {
+const WeatherWidget = ({ language = 'en', compact = false }: any) => {
   // Nilai Default adalah cuaca rata-rata Gresik (agar tidak ada state kosong)
   const [weather, setWeather] = useState({ temp: 33, feelsLike: 36, humidity: 70, windSpeed: 15, code: 1, loading: true });
 
@@ -1669,6 +1832,11 @@ const WeatherWidget = ({ language = 'en' }: any) => {
   }, []);
 
   if (weather.loading) {
+    if (compact) {
+      return (
+        <Skeleton className="h-8 w-44 rounded-full" />
+      );
+    }
     return (
        <div className="animate-pulse bg-gradient-to-br from-[#0A0E17]/90 to-[#151B26]/90 border border-gray-700/50 h-[180px] w-full xl:w-[320px] rounded-[24px] shadow-lg flex flex-col items-center justify-center gap-3">
           <Cloud className="text-gray-600 animate-bounce" size={32} />
@@ -1687,6 +1855,20 @@ const WeatherWidget = ({ language = 'en' }: any) => {
   };
 
   const { icon: Icon, label, color, bg } = getWeatherDetails(weather.code);
+
+  if (compact) {
+    return (
+      <div
+        className="inline-flex items-center gap-2 bg-white/[0.04] border border-white/[0.07] px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full text-xs sm:text-[13px] text-gray-300 font-medium"
+        title={`${language === 'id' ? 'Terasa' : 'Feels like'} ${weather.feelsLike}°C · ${language === 'id' ? 'Lembap' : 'Humidity'} ${weather.humidity}% · ${language === 'id' ? 'Angin' : 'Wind'} ${weather.windSpeed} km/h`}
+      >
+        <Icon size={14} className={color} />
+        <span className="font-semibold text-white tabular-nums">{weather.temp}°C</span>
+        <span className="text-gray-400">{label} · Gresik</span>
+        <span className="hidden lg:inline text-gray-500 tabular-nums">· {weather.humidity}% · {weather.windSpeed} km/h</span>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col justify-between bg-gradient-to-br from-[#0A0E17]/90 to-[#151B26]/90 backdrop-blur-xl border border-gray-700/50 rounded-[24px] shadow-[0_8px_32px_rgba(0,0,0,0.2)] p-4 sm:p-5 hover:border-[#00D4FF]/30 transition-all duration-300 w-full cursor-default relative overflow-hidden group h-full">
@@ -1763,65 +1945,40 @@ const GreetingCard = ({ userName, children, isCloudConnected, language = 'en' }:
   // REPLACE THIS SECTION: Perbaikan Rasio Responsif Desktop (~45%, ~35%, ~20%) dan pembungkus vertikal
   // Alasan: Membagi flex layout untuk Mobile (100%), Tablet (Baris 1: 55% + 40%, Baris 2: 100%), dan Desktop (45% + 35% + 20% satu baris). Memakai items-stretch agar tinggi selaras.
   return (
-    <div className="w-full bg-[#151B26]/80 backdrop-blur-xl border border-[#00D4FF]/20 p-4 lg:p-5 rounded-[24px] shadow-[0_8px_32px_rgba(0,0,0,0.3)] animation-fade-in relative overflow-hidden flex flex-col md:flex-row md:flex-wrap lg:flex-nowrap justify-between items-stretch gap-3 lg:gap-4 mb-4 sm:mb-6 transition-all">
-      <div className="absolute top-0 right-0 w-full h-full bg-gradient-to-bl from-[#00D4FF]/5 via-transparent to-transparent pointer-events-none"></div>
-      <div className="absolute -bottom-20 -left-20 w-64 h-64 bg-[#3B82F6]/10 blur-[100px] rounded-full pointer-events-none"></div>
-      
-      {/* KIRI: Sapaan (~45% di Desktop, ~55% di Tablet) */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 relative z-10 w-full md:w-[55%] lg:w-[45%]">
-        <div className="flex-shrink-0 bg-[#0A0E17]/60 p-3.5 rounded-2xl border border-white/5 shadow-inner flex items-center justify-center">
-          <span className="text-4xl drop-shadow-[0_0_20px_rgba(255,255,255,0.2)] select-none leading-none">
-            {emoji}
-          </span>
-        </div>
-        <div className="flex-1 w-full flex flex-col justify-center">
-          <h2 className="text-2xl sm:text-3xl font-black text-white mb-1 tracking-tight leading-tight">
-            {greeting}, <span className="bg-clip-text text-transparent bg-gradient-to-r from-[#00D4FF] to-[#3B82F6]">{displayName}</span>
-          </h2>
-          <p className="text-gray-400 font-medium text-xs sm:text-sm leading-relaxed max-w-sm lg:max-w-md">
-            {subtitle}
-          </p>
-          <DateTimeDisplay language={language} />
-        </div>
-      </div>
+    <div className="w-full relative overflow-hidden rounded-3xl border border-white/[0.07] bg-white/[0.03] backdrop-blur-xl p-4 sm:p-5 lg:p-6 animation-fade-in">
+      <div className="pointer-events-none absolute -top-24 -right-16 w-72 h-72 rounded-full bg-cyan-400/10 blur-[90px]"></div>
+      <div className="pointer-events-none absolute -bottom-28 -left-16 w-72 h-72 rounded-full bg-violet-400/10 blur-[100px]"></div>
 
-      {/* TENGAH: Widget Cuaca (~35% di Desktop, ~40% di Tablet) */}
-      <div className="relative z-10 w-full md:w-[40%] lg:w-[35%] shrink-0 flex">
-         <WeatherWidget language={language} />
-      </div>
-
-      {/* KANAN: Cloud Status & Children (~20% di Desktop) */}
-      <div className="relative z-10 w-full lg:w-[18%] lg:flex-1 flex flex-col md:flex-row lg:flex-col justify-center items-stretch md:items-center lg:items-end gap-3 shrink-0">
-        
-        {/* Status Cloud Real-time Badge */}
-        <div className={`flex lg:flex-col xl:flex-row items-center gap-3 px-3.5 py-3 rounded-[20px] border backdrop-blur-md transition-all duration-500 shadow-md w-full justify-start xl:justify-center h-full sm:h-auto lg:h-full ${
-            isCloudConnected 
-            ? 'bg-emerald-500/10 border-emerald-500/20 shadow-[0_8px_20px_rgba(16,185,129,0.1)]' 
-            : 'bg-rose-500/10 border-rose-500/20 shadow-[0_8px_20px_rgba(244,63,94,0.1)]'
-        }`}>
-           <div className="relative flex items-center justify-center flex-shrink-0">
-              <div className={`p-2 rounded-xl ${isCloudConnected ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'}`}>
-                 {isCloudConnected ? <Cloud size={20} /> : <CloudOff size={20} />}
-              </div>
-              <span className="absolute -bottom-0.5 -right-0.5 flex h-3 w-3">
-                  {isCloudConnected && <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>}
-                  <span className={`relative inline-flex rounded-full h-3 w-3 border-[2px] border-[#151B26] ${isCloudConnected ? 'bg-emerald-500' : 'bg-rose-500'}`}></span>
-              </span>
-           </div>
-           <div className="flex flex-col lg:items-center xl:items-start text-left lg:text-center xl:text-left">
-              <span className="text-[11px] text-gray-400 font-bold uppercase tracking-widest leading-none mb-1">{language === 'id' ? 'Status Sistem' : 'System Status'}</span>
-              <span className={`text-xs sm:text-sm font-black leading-none flex items-center justify-start lg:justify-center xl:justify-start gap-1 tracking-wide ${isCloudConnected ? 'text-emerald-400' : 'text-rose-400'}`}>
-                 {isCloudConnected ? (language === 'id' ? 'TERHUBUNG' : 'CONNECTED') : (language === 'id' ? 'MODE LURING' : 'OFFLINE MODE')}
-              </span>
-           </div>
-        </div>
-
-        {/* Children Render */}
-        {children && (
-          <div className="w-full">
-            {children}
+      <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+        <div className="min-w-0 w-full lg:w-auto">
+          <div className="flex items-center sm:items-start gap-3 sm:gap-4 min-w-0">
+            <div className="shrink-0 w-11 h-11 sm:w-16 sm:h-16 rounded-xl sm:rounded-2xl bg-white/[0.05] border border-white/[0.08] flex items-center justify-center">
+              <span className="text-2xl sm:text-4xl select-none leading-none">{emoji}</span>
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-display text-xl sm:text-3xl lg:text-4xl font-bold text-white tracking-tight leading-tight">
+                {greeting}, <span className="bg-clip-text text-transparent bg-gradient-to-r from-cyan-300 to-violet-300">{displayName}</span>
+              </h2>
+              <p className="hidden sm:block text-gray-400 text-sm mt-1 max-w-xl">{subtitle}</p>
+            </div>
           </div>
-        )}
+
+          {/* Chip info: di mobile memakai lebar penuh kartu (tidak menjorok), status "Terhubung" disembunyikan
+              karena sudah ada indikator cloud di header; status offline tetap tampil sebagai peringatan. */}
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mt-3 sm:mt-4 sm:pl-20">
+            <DateTimeDisplay language={language} />
+            <WeatherWidget language={language} compact />
+            <div className={`${isCloudConnected ? 'hidden sm:inline-flex' : 'inline-flex'} items-center gap-2 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full border text-xs sm:text-[13px] font-medium ${isCloudConnected ? 'bg-emerald-400/10 border-emerald-400/20 text-emerald-300' : 'bg-rose-400/10 border-rose-400/20 text-rose-300'}`}>
+              <span className="relative flex h-2 w-2">
+                {isCloudConnected && <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>}
+                <span className={`relative inline-flex rounded-full h-2 w-2 ${isCloudConnected ? 'bg-emerald-400' : 'bg-rose-400'}`}></span>
+              </span>
+              {isCloudConnected ? (language === 'id' ? 'Terhubung' : 'Connected') : (language === 'id' ? 'Mode luring' : 'Offline mode')}
+            </div>
+          </div>
+        </div>
+
+        {children && <div className="relative z-10 w-full lg:w-auto lg:min-w-[260px]">{children}</div>}
       </div>
     </div>
   );
@@ -1927,6 +2084,103 @@ const RadarChart = ({ data, theme = 'dark' }: any) => {
         );
       })}
     </svg>
+  );
+};
+
+// Format Rupiah ringkas untuk subtext kartu di layar kecil (mis. 7,8 jt)
+const formatRpShort = (n: number) => {
+  const v = Number(n) || 0;
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1).replace('.', ',').replace(/,0$/, '')} jt`;
+  if (v >= 1_000) return `${Math.round(v / 1_000)} rb`;
+  return String(v);
+};
+
+// Daftar peringkat versi mobile (menggantikan tabel lebar yang harus digeser horizontal).
+// Tabel asli tetap dipakai di layar md ke atas.
+const LeaderboardMobileList = ({ rows, language = 'en', showSession = true, expModalStudent, setExpModalStudent, expInput, setExpInput, onSaveExp, limit = 10 }: any) => {
+  const [showAll, setShowAll] = useState(false);
+  const visible = showAll ? rows : rows.slice(0, limit);
+  const isId = language === 'id';
+  const closeEdit = () => { setExpModalStudent(null); setExpInput(''); };
+
+  if (!rows.length) {
+    return <p className="md:hidden p-6 text-center text-sm text-gray-400">{isId ? 'Belum ada siswa aktif.' : 'No active students yet.'}</p>;
+  }
+
+  return (
+    <div className="md:hidden">
+      <ul className="divide-y divide-white/[0.06]">
+        {visible.map((s: any, idx: number) => {
+          const lvl = getLevelInfo(s.exp);
+          const badge = getLeaderboardBadge(idx);
+          const BadgeIcon = badge.icon;
+          const editing = expModalStudent?.id === s.id;
+          return (
+            <li key={s.id} className="px-3 py-3">
+              <div className="flex items-center gap-3">
+                <div
+                  aria-label={`#${idx + 1}`}
+                  className={`w-9 h-9 shrink-0 rounded-xl flex items-center justify-center ${idx < 3 ? badge.bg : 'bg-white/[0.04]'}`}
+                >
+                  {idx < 3
+                    ? <BadgeIcon size={18} className={badge.color} />
+                    : <span className="text-sm font-bold text-gray-400 tabular-nums">{idx + 1}</span>}
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center min-w-0">
+                    <p className="font-bold text-white text-sm truncate">{s.name}</p>
+                    <NewBadge isNew={s.enrollmentStatus} billingStartMonth={s.billingStartMonth || null} />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1">
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide border ${lvl.bg} ${lvl.border} ${lvl.textCol}`}>{lvl.title}</span>
+                    {idx < 10 && <span className={`text-[11px] font-semibold ${badge.color}`}>{badge.title}</span>}
+                    <span className="text-[11px] text-gray-400">{s.class}{showSession ? ` · ${getStudentSession(s)}` : ''}</span>
+                  </div>
+                </div>
+
+                <div className="text-right shrink-0">
+                  <div className="font-bold text-[#00D4FF] text-sm tabular-nums">{s.exp.toLocaleString('id-ID')}</div>
+                  <div className="text-[10px] text-gray-400 font-bold">EXP</div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => (editing ? closeEdit() : (setExpModalStudent(s), setExpInput('')))}
+                  className="w-10 h-10 shrink-0 flex items-center justify-center rounded-xl bg-yellow-500/10 text-yellow-400 border border-yellow-500/20 active:scale-95 transition-transform"
+                  aria-label={isId ? 'Atur EXP' : 'Adjust EXP'}
+                >
+                  <Zap size={16} />
+                </button>
+              </div>
+
+              {editing && (
+                <div className="mt-3 flex items-center gap-2 animation-fade-in">
+                  <span className="text-[11px] text-yellow-500/80 font-bold shrink-0 leading-tight">{isId ? 'Bonus' : 'Bonus'}: {s.bonusExp || 0}</span>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={expInput}
+                    onChange={(e) => setExpInput(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') onSaveExp(s, Number(e.currentTarget.value) || 0); }}
+                    placeholder="+/-"
+                    autoFocus
+                    className="flex-1 min-w-0 h-11 bg-black/20 border border-yellow-500/50 text-white rounded-lg px-3 text-base text-center focus:outline-none focus:border-yellow-400"
+                  />
+                  <button type="button" onClick={() => onSaveExp(s, Number(expInput) || 0)} aria-label={isId ? 'Simpan' : 'Save'} className="w-11 h-11 shrink-0 flex items-center justify-center bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-lg active:scale-95"><Check size={18} /></button>
+                  <button type="button" onClick={closeEdit} aria-label={isId ? 'Batal' : 'Cancel'} className="w-11 h-11 shrink-0 flex items-center justify-center bg-red-500/10 text-red-400 border border-red-500/20 rounded-lg active:scale-95"><X size={18} /></button>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {rows.length > limit && (
+        <button type="button" onClick={() => setShowAll(v => !v)} className="w-full min-h-[48px] text-sm font-semibold text-[#00D4FF] border-t border-white/[0.06] active:bg-white/[0.04]">
+          {showAll ? (isId ? 'Tampilkan lebih sedikit' : 'Show less') : (isId ? `Lihat semua (${rows.length})` : `View all (${rows.length})`)}
+        </button>
+      )}
+    </div>
   );
 };
 
@@ -2059,7 +2313,7 @@ const StudentDashboard = ({ db, user, setActiveTab, today, isCloudConnected, lan
         <GreetingCard userName={user?.name} isCloudConnected={isCloudConnected} language={language} />
 
         {/* TOP HERO SECTION */}
-        <div className="bg-gradient-to-br from-[#0A3D91] to-[#051126] border border-[#00D4FF]/30 p-4 sm:p-7 rounded-[20px] shadow-2xl relative overflow-hidden flex flex-col md:flex-row justify-between items-start md:items-center gap-4 sm:gap-6 -mt-2">
+        <div className="bg-gradient-to-br from-[#0A3D91]/80 via-[#0B1F4D] to-[#0B0F19] border border-white/10 p-5 sm:p-7 rounded-3xl relative overflow-hidden flex flex-col md:flex-row justify-between items-start md:items-center gap-4 sm:gap-6 -mt-2">
            <div className="absolute top-[-20%] right-[-10%] w-[60%] h-[150%] bg-[#00D4FF]/10 blur-[120px] rounded-full pointer-events-none"></div>
            
            <div className="relative z-10 w-full md:w-2/3">
@@ -2068,19 +2322,19 @@ const StudentDashboard = ({ db, user, setActiveTab, today, isCloudConnected, lan
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                  <div>
-                    <p className="text-xs text-blue-200/60 uppercase tracking-widest font-bold mb-1.5 flex items-center gap-1.5"><Clock size={12}/> {language === 'id' ? 'Kelas Berikutnya' : 'Next Class'}</p>
+                    <p className="text-xs text-blue-200/60 tracking-wide font-medium mb-1.5 flex items-center gap-1.5"><Clock size={12}/> {language === 'id' ? 'Kelas Berikutnya' : 'Next Class'}</p>
                     <p className="text-white font-semibold text-sm line-clamp-1">{nextClass ? `${nextClass.sessionGroup || nextClass.name} @ ${nextClass.startTime}` : (language === 'id' ? 'Tidak ada hari ini' : 'None today')}</p>
                  </div>
                  <div>
-                    <p className="text-xs text-blue-200/60 uppercase tracking-widest font-bold mb-1.5 flex items-center gap-1.5"><CheckSquare size={12}/> {language === 'id' ? 'Tugas' : 'Assignments'}</p>
+                    <p className="text-xs text-blue-200/60 tracking-wide font-medium mb-1.5 flex items-center gap-1.5"><CheckSquare size={12}/> {language === 'id' ? 'Tugas' : 'Assignments'}</p>
                     <p className="text-white font-semibold text-sm">{pendingAss} {language === 'id' ? 'Tertunda' : 'Pending'}</p>
                  </div>
                  <div>
-                    <p className="text-xs text-blue-200/60 uppercase tracking-widest font-bold mb-1.5 flex items-center gap-1.5"><UserCheck size={12}/> {language === 'id' ? 'Kehadiran' : 'Attendance'}</p>
+                    <p className="text-xs text-blue-200/60 tracking-wide font-medium mb-1.5 flex items-center gap-1.5"><UserCheck size={12}/> {language === 'id' ? 'Kehadiran' : 'Attendance'}</p>
                     <p className="text-white font-semibold text-sm">{attRateThisMonth}%</p>
                  </div>
                  <div>
-                    <p className="text-xs text-blue-200/60 uppercase tracking-widest font-bold mb-1.5 flex items-center gap-1.5"><Award size={12}/> {language === 'id' ? 'Nilai Saat Ini' : 'Current Score'}</p>
+                    <p className="text-xs text-blue-200/60 tracking-wide font-medium mb-1.5 flex items-center gap-1.5"><Award size={12}/> {language === 'id' ? 'Nilai Saat Ini' : 'Current Score'}</p>
                     <p className="text-white font-semibold text-sm">{avgScore || '-'} <span className="text-blue-300 font-medium text-xs ml-1">({language === 'id' ? 'Peringkat' : 'Grade'} {currentGrade})</span></p>
                  </div>
               </div>
@@ -2093,11 +2347,11 @@ const StudentDashboard = ({ db, user, setActiveTab, today, isCloudConnected, lan
         </div>
 
         {/* QUICK STATS CARDS */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
-           <KPICard title={language === 'id' ? 'Kehadiran' : 'Attendance'} value={`${attRateThisMonth}%`} subtext={`${presentThisMonth} ${language === 'id' ? 'sesi dihadiri' : 'sessions attended'}`} icon={UserCheck} colorClass={attRateThisMonth >= 80 ? "bg-emerald-500" : "bg-amber-500"} onClick={() => setActiveTab('my_attendance')} />
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4 ecg-stagger [&>*:last-child:nth-child(odd)]:col-span-2 md:[&>*:last-child:nth-child(odd)]:col-span-1">
+           <KPICard title={language === 'id' ? 'Kehadiran' : 'Attendance'} value={`${attRateThisMonth}%`} subtext={`${presentThisMonth} ${language === 'id' ? 'sesi dihadiri' : 'sessions attended'}`} icon={UserCheck} colorClass={attRateThisMonth >= 80 ? "bg-emerald-500" : "bg-amber-500"} progress={attRateThisMonth} onClick={() => setActiveTab('my_attendance')} />
            <KPICard title={language === 'id' ? 'Tugas' : 'Assignments'} value={pendingAss} subtext={pendingAss > 0 ? (language === 'id' ? "Batas waktu bulan ini" : "Due this month") : (language === 'id' ? "Semua selesai!" : "All caught up!")} icon={CheckSquare} colorClass={pendingAss === 0 ? "bg-emerald-500" : "bg-rose-500"} onClick={() => setActiveTab('my_assessments')} />
            <KPICard title={language === 'id' ? 'Jurnal Belajar' : 'Learning Journal'} value={journalEntriesThisMonth} subtext={language === 'id' ? 'Total entri' : "Total entries"} icon={BookOpen} colorClass="bg-purple-500" onClick={() => setActiveTab('my_journals')} />
-           <KPICard title={language === 'id' ? 'Nilai Akademik' : 'Academic Score'} value={avgScore || '-'} subtext={`${language === 'id' ? 'Peringkat' : 'Grade'}: ${currentGrade}`} icon={Award} colorClass="bg-indigo-500" onClick={() => setActiveTab('my_report')} />
+           <KPICard title={language === 'id' ? 'Nilai Akademik' : 'Academic Score'} value={avgScore || '-'} subtext={`${language === 'id' ? 'Peringkat' : 'Grade'}: ${currentGrade}`} icon={Award} colorClass="bg-indigo-500" progress={avgScore ? Number(avgScore) : undefined} onClick={() => setActiveTab('my_report')} />
            <KPICard title={language === 'id' ? 'Status SPP' : 'Payment Status'} value={paymentStatusText} subtext={paymentTarget > 0 ? `Target: Rp ${paymentTarget.toLocaleString()}` : (language === 'id' ? 'Biaya SPP' : "Tuition fee")} icon={DollarSign} colorClass={isPaid ? "bg-emerald-500" : isPartial ? "bg-yellow-500" : "bg-rose-500"} onClick={() => setActiveTab('my_payments')} />
         </div>
 
@@ -2106,10 +2360,10 @@ const StudentDashboard = ({ db, user, setActiveTab, today, isCloudConnected, lan
            <h3 className="text-xl font-bold text-white mb-4 flex items-center gap-2"><Activity size={22} className="text-[#00D4FF]" /> {language === 'id' ? 'Activities Hari Ini' : "Today's Activity"}</h3>
            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {/* Next Class */}
-              <Card className="bg-[#151B26]/80 backdrop-blur-md border-t-4 border-t-emerald-400 p-4 sm:p-5 active:scale-95 transition-transform shadow-lg flex flex-col">
+              <Card className=" backdrop-blur-md border-emerald-400/20 bg-gradient-to-b from-emerald-400/[0.07] to-transparent p-4 sm:p-5 active:scale-95 transition-transform flex flex-col">
                  <div className="flex justify-between items-start mb-4">
                     <div className="p-2.5 bg-emerald-500/10 rounded-xl"><CalendarIcon size={22} className="text-emerald-400"/></div>
-                    <span className="px-2.5 py-0.5 text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-full uppercase tracking-widest">{language === 'id' ? 'Selanjutnya' : 'Up Next'}</span>
+                    <span className="px-2.5 py-0.5 text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-full uppercase tracking-wider">{language === 'id' ? 'Selanjutnya' : 'Up Next'}</span>
                  </div>
                  <h4 className="font-bold text-white text-base mb-1">{nextClass ? (nextClass.sessionGroup || nextClass.name) : (language === 'id' ? 'Tidak ada kelas hari ini' : 'No classes today')}</h4>
                  <p className="text-sm text-gray-400 mb-3 flex-grow">{nextClass ? `${nextClass.startTime} - ${nextClass.endTime} • ${nextClass.tutor}` : (language === 'id' ? 'Istirahat dan tinjau catatan Anda.' : 'Take a break and review your notes.')}</p>
@@ -2117,10 +2371,10 @@ const StudentDashboard = ({ db, user, setActiveTab, today, isCloudConnected, lan
               </Card>
 
               {/* Assignments Due */}
-              <Card className="bg-[#151B26]/80 backdrop-blur-md border-t-4 border-t-rose-400 p-4 sm:p-5 active:scale-95 transition-transform shadow-lg flex flex-col">
+              <Card className=" backdrop-blur-md border-rose-400/20 bg-gradient-to-b from-rose-400/[0.07] to-transparent p-4 sm:p-5 active:scale-95 transition-transform flex flex-col">
                  <div className="flex justify-between items-start mb-4">
                     <div className="p-2.5 bg-rose-500/10 rounded-xl"><CheckSquare size={22} className="text-rose-400"/></div>
-                    {pendingAss > 0 && <span className="px-2.5 py-0.5 text-[11px] font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/20 rounded-full uppercase tracking-widest">{language === 'id' ? 'Perlu Tindakan' : 'Action Needed'}</span>}
+                    {pendingAss > 0 && <span className="px-2.5 py-0.5 text-[11px] font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/20 rounded-full uppercase tracking-wider">{language === 'id' ? 'Perlu Tindakan' : 'Action Needed'}</span>}
                  </div>
                  <h4 className="font-bold text-white text-base mb-1">{pendingAss > 0 ? (language === 'id' ? `${pendingAss} Tugas Tertunda` : `${pendingAss} Pending Assessment`) : (language === 'id' ? 'Semua Selesai!' : 'All Caught Up!')}</h4>
                  <p className="text-sm text-gray-400 mb-3 flex-grow">{pendingAss > 0 ? (language === 'id' ? 'Ada tugas yang harus diselesaikan bulan ini.' : 'You have assessments due this month.') : (language === 'id' ? 'Tidak ada tugas saat ini.' : 'No pending assignments at the moment.')}</p>
@@ -2128,7 +2382,7 @@ const StudentDashboard = ({ db, user, setActiveTab, today, isCloudConnected, lan
               </Card>
 
               {/* Journal Reminder */}
-              <Card className="bg-[#151B26]/80 backdrop-blur-md border-t-4 border-t-purple-400 p-4 sm:p-5 active:scale-95 transition-transform shadow-lg flex flex-col">
+              <Card className=" backdrop-blur-md border-violet-400/20 bg-gradient-to-b from-violet-400/[0.07] to-transparent p-4 sm:p-5 active:scale-95 transition-transform flex flex-col">
                  <div className="flex justify-between items-start mb-4">
                     <div className="p-2.5 bg-purple-500/10 rounded-xl"><BookOpen size={22} className="text-purple-400"/></div>
                  </div>
@@ -2143,15 +2397,15 @@ const StudentDashboard = ({ db, user, setActiveTab, today, isCloudConnected, lan
         <div>
            <div className="flex justify-between items-center mb-4">
               <h3 className="text-xl font-bold text-white flex items-center gap-2"><CalendarIcon size={22} className="text-emerald-400" /> {language === 'id' ? 'Kelas Mendatang' : 'Upcoming Classes'}</h3>
-              <Button variant="ghost" className="text-xs px-4 py-2 bg-[#151B26] hover:bg-gray-800 rounded-lg" onClick={() => setActiveTab('calendar')}>{language === 'id' ? 'Lihat Semua' : 'See All'}</Button>
+              <Button variant="ghost" className="text-xs px-4 py-2 hover:bg-gray-800 rounded-lg" onClick={() => setActiveTab('calendar')}>{language === 'id' ? 'Lihat Semua' : 'See All'}</Button>
            </div>
            <div className="flex overflow-x-auto gap-4 pb-4 custom-scrollbar snap-x">
               {upcomingClasses.length > 0 ? upcomingClasses.map(c => (
-                 <Card key={c.id} className="min-w-[280px] sm:min-w-[320px] bg-[#151B26] p-5 border border-gray-800 shadow-md hover:border-emerald-500/40 hover:shadow-[0_8px_30px_rgba(16,185,129,0.1)] transition-all snap-start">
+                 <Card key={c.id} className="min-w-[280px] sm:min-w-[320px] p-5 border border-white/[0.06] shadow-md hover:border-emerald-500/40 hover:shadow-[0_8px_30px_rgba(16,185,129,0.1)] transition-all snap-start">
                     <div className="flex justify-between items-start mb-4">
                         <div className="flex flex-col gap-1.5">
-                           <span className="px-3 py-1.5 text-xs font-bold bg-[#0B0F19] text-emerald-400 border border-emerald-500/20 rounded-lg tracking-wide">{safeDateDisplay(c.date, language === 'id' ? 'id-ID' : 'en-US', {weekday: 'short', month:'short', day:'numeric'})}</span>
-                           <span className="text-[11px] font-semibold text-amber-400 uppercase tracking-widest">{calculateDaysLeft(c.date, today)}</span>
+                           <span className="px-3 py-1.5 text-xs font-bold bg-black/20 text-emerald-400 border border-emerald-500/20 rounded-lg tracking-wide">{safeDateDisplay(c.date, language === 'id' ? 'id-ID' : 'en-US', {weekday: 'short', month:'short', day:'numeric'})}</span>
+                           <span className="text-[11px] font-semibold text-amber-400 tracking-wide">{calculateDaysLeft(c.date, today)}</span>
                         </div>
                         <span className="text-xs font-semibold text-gray-400 bg-gray-800/50 px-2.5 py-1.5 rounded-lg flex items-center gap-1.5"><Clock size={12}/> {c.startTime}</span>
                     </div>
@@ -2162,9 +2416,8 @@ const StudentDashboard = ({ db, user, setActiveTab, today, isCloudConnected, lan
                     </div>
                  </Card>
               )) : (
-                 <div className="w-full p-8 text-center bg-[#151B26] rounded-xl border border-gray-800">
-                    <CalendarIcon size={40} className="mx-auto text-gray-700 mb-3" />
-                    <p className="text-gray-400 font-medium text-sm">{language === 'id' ? 'Tidak ada jadwal kelas mendatang.' : 'No upcoming classes scheduled.'}</p>
+                 <div className="w-full rounded-2xl border border-dashed border-white/10">
+                    <EmptyState emoji="🗓️" title={language === 'id' ? 'Belum ada jadwal kelas' : 'No classes scheduled yet'} hint={language === 'id' ? 'Jadwal berikutnya akan tampil di sini.' : 'Your next classes will show up here.'} actionLabel={language === 'id' ? 'Buka Kalender' : 'Open Calendar'} onAction={() => setActiveTab('calendar')} />
                  </div>
               )}
            </div>
@@ -2172,7 +2425,7 @@ const StudentDashboard = ({ db, user, setActiveTab, today, isCloudConnected, lan
 
         {/* LEARNING PROGRESS & ANNOUNCEMENTS */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-           <Card className="bg-[#151B26] border-gray-800 shadow-lg p-6 sm:p-8">
+           <Card className=" border-white/[0.06] p-6 sm:p-8">
               <div className="flex items-center gap-3 mb-8">
                   <div className="p-2.5 bg-blue-500/10 rounded-lg border border-blue-500/20"><BarChart3 size={24} className="text-blue-400"/></div>
                   <h3 className="text-xl font-bold text-white">{language === 'id' ? 'Progres Belajar' : 'Learning Progress'}</h3>
@@ -2183,28 +2436,25 @@ const StudentDashboard = ({ db, user, setActiveTab, today, isCloudConnected, lan
                        <RadarChart data={skillProgress} theme="dark" />
                     </div>
                  ) : (
-                    <div className="flex flex-col items-center justify-center py-10">
-                       <Award size={48} className="text-gray-700 mb-4" />
-                       <p className="text-sm text-gray-500 font-medium">{language === 'id' ? 'Belum ada data nilai.' : 'No assessment data available yet.'}</p>
-                    </div>
+                    <EmptyState emoji="📝" title={language === 'id' ? 'Belum ada nilai' : 'No scores yet'} hint={language === 'id' ? 'Nilai muncul setelah penilaian bulanan selesai.' : 'Scores appear once the monthly assessment is done.'} actionLabel={language === 'id' ? 'Lihat Penilaian' : 'View Assessments'} onAction={() => setActiveTab('my_assessments')} />
                  )}
               </div>
            </Card>
 
-           <Card className="bg-[#151B26] border-gray-800 shadow-lg p-0 flex flex-col overflow-hidden">
-              <div className="p-6 border-b border-gray-800 flex justify-between items-center bg-[#0A0E17]">
+           <Card className=" border-white/[0.06] p-0 flex flex-col overflow-hidden">
+              <div className="p-6 border-b border-white/[0.06] flex justify-between items-center bg-black/20">
                  <h3 className="text-xl font-bold text-white flex items-center gap-3"><div className="p-2 bg-yellow-500/10 rounded-lg border border-yellow-500/20"><Bell size={20} className="text-yellow-400"/></div> {language === 'id' ? 'Pengumuman' : 'Announcements'}</h3>
-                 <Button variant="ghost" className="text-xs py-2 px-4 bg-[#151B26] hover:bg-gray-800 rounded-lg" onClick={() => setActiveTab('announcements')}>{language === 'id' ? 'Lihat Semua' : 'View All'}</Button>
+                 <Button variant="ghost" className="text-xs py-2 px-4 hover:bg-gray-800 rounded-lg" onClick={() => setActiveTab('announcements')}>{language === 'id' ? 'Lihat Semua' : 'View All'}</Button>
               </div>
               <div className="p-6 space-y-4 flex-1">
                  {db.announcements.slice(-3).reverse().map(a => (
-                    <div key={a.id} className="p-5 bg-[#0B0F19] rounded-[16px] border border-gray-800 hover:border-gray-700 hover:shadow-lg transition-all group">
+                    <div key={a.id} className="p-5 bg-black/20 rounded-[16px] border border-white/[0.06] hover:border-white/10 hover:shadow-lg transition-all group">
                        <h4 className="font-bold text-white group-hover:text-[#00D4FF] transition-colors text-base mb-1.5">{a.title}</h4>
-                       <p className="text-[11px] text-gray-500 mb-3 font-semibold uppercase tracking-wider">{a.date} • {a.author}</p>
+                       <p className="text-[11px] text-gray-500 mb-3 font-semibold tracking-wide">{a.date} • {a.author}</p>
                        <p className="text-sm text-gray-400 line-clamp-2 leading-relaxed">{a.content}</p>
                     </div>
                  ))}
-                 {db.announcements.length === 0 && <p className="text-sm text-gray-500 text-center py-10">{language === 'id' ? 'Tidak ada pengumuman.' : 'No announcements available.'}</p>}
+                 {db.announcements.length === 0 && <EmptyState compact emoji="📢" title={language === 'id' ? 'Belum ada pengumuman' : 'No announcements yet'} hint={language === 'id' ? 'Pengumuman terbaru akan muncul di sini.' : 'New announcements will show up here.'} />}
               </div>
            </Card>
         </div>
@@ -2285,46 +2535,52 @@ const AdminDashboard = ({ db, setDb, user, setActiveTab, today, isCloudConnected
       .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))
       .slice(0, 5);
 
+  const adminLeaderboardRows = db.students
+      .filter(s => s.status === 'Active' || s.active === 'Active')
+      .filter(s => leaderboardFilter === 'All' ? true : getStudentSession(s) === leaderboardFilter)
+      .map(s => ({ ...s, exp: calculateStudentEXP(s.id, db) }))
+      .sort((a, b) => b.exp - a.exp);
+
   return (
     <div className="space-y-4 sm:space-y-6 animation-fade-in w-full max-w-full overflow-hidden font-sans">
       <GreetingCard userName={user?.name} isCloudConnected={isCloudConnected} language={language} />
 
       {/* 8 Main Stats */}
-      <div className="flex flex-wrap justify-center gap-3">
-         <div className="w-[calc(50%-0.375rem)] sm:w-[calc(33.333%-0.5rem)] xl:w-[calc(25%-0.5625rem)]"><KPICard title={language === 'id' ? 'Total Siswa' : 'Total Students'} value={totalStudents} icon={Users} colorClass="bg-blue-500" onClick={() => setActiveTab('students')} /></div>
-         <div className="w-[calc(50%-0.375rem)] sm:w-[calc(33.333%-0.5rem)] xl:w-[calc(25%-0.5625rem)]"><KPICard title={language === 'id' ? 'Total Tutor' : 'Total Tutors'} value={totalTutors} icon={Briefcase} colorClass="bg-purple-500" onClick={() => setActiveTab('tutors')} /></div>
-         <div className="w-[calc(50%-0.375rem)] sm:w-[calc(33.333%-0.5rem)] xl:w-[calc(25%-0.5625rem)]"><KPICard title={language === 'id' ? 'Hadir Siswa (Hari Ini)' : 'Student Att. Today'} value={studentAttToday} icon={UserCheck} colorClass="bg-emerald-500" onClick={() => setActiveTab('student_attendance')} /></div>
-         <div className="w-[calc(50%-0.375rem)] sm:w-[calc(33.333%-0.5rem)] xl:w-[calc(25%-0.5625rem)]"><KPICard title={language === 'id' ? 'Check-In Tutor' : 'Tutor Check-In'} value={tutorCheckInToday} icon={CheckSquare} colorClass="bg-teal-500" onClick={() => setActiveTab('tutor_attendance')} /></div>
-         <div className="w-[calc(50%-0.375rem)] sm:w-[calc(33.333%-0.5rem)] xl:w-[calc(25%-0.5625rem)]"><KPICard title={language === 'id' ? 'Jurnal (Bulan)' : 'Journals (Mo)'} value={currentJournals} icon={BookOpen} colorClass="bg-yellow-500" onClick={() => setActiveTab('journals')} /></div>
-         <div className="w-[calc(50%-0.375rem)] sm:w-[calc(33.333%-0.5rem)] xl:w-[calc(25%-0.5625rem)]"><KPICard title={language === 'id' ? 'Gaji Dibayar' : 'Paid Payroll'} value={paidPayrollCount} icon={FileText} colorClass="bg-rose-500" onClick={() => setActiveTab('payroll')} /></div>
-         <div className="w-[calc(50%-0.375rem)] sm:w-[calc(33.333%-0.5rem)] xl:w-[calc(25%-0.5625rem)]"><KPICard title={language === 'id' ? 'Menunggu Bayar' : 'Pending Payments'} value={Math.max(0, totalStudents - fullyPaidStudentsCount)} subtext={language === 'id' ? 'Siswa bulan ini' : 'Students this month'} icon={AlertCircle} colorClass={totalStudents - fullyPaidStudentsCount > 0 ? "bg-orange-500" : "bg-emerald-500"} onClick={() => setActiveTab('payments')} /></div>
-         <div className="w-[calc(50%-0.375rem)] sm:w-[calc(33.333%-0.5rem)] xl:w-[calc(25%-0.5625rem)]"><KPICard title={language === 'id' ? 'Materi/Tugas' : 'Materials'} value={(db.materials || []).length} subtext={language === 'id' ? 'Total diposting' : 'Total posted'} icon={Database} colorClass="bg-cyan-500" onClick={() => setActiveTab('materials')} /></div>
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3 ecg-stagger">
+         <div className="min-w-0"><KPICard title={language === 'id' ? 'Total Siswa' : 'Total Students'} value={totalStudents} icon={Users} colorClass="bg-blue-500" onClick={() => setActiveTab('students')} /></div>
+         <div className="min-w-0"><KPICard title={language === 'id' ? 'Total Tutor' : 'Total Tutors'} value={totalTutors} icon={Briefcase} colorClass="bg-purple-500" onClick={() => setActiveTab('tutors')} /></div>
+         <div className="min-w-0 order-first sm:order-none"><KPICard title={language === 'id' ? 'Hadir Siswa (Hari Ini)' : 'Student Att. Today'} value={studentAttToday} subtext={language === 'id' ? `dari ${totalStudents} siswa` : `of ${totalStudents} students`} icon={UserCheck} colorClass="bg-emerald-500" onClick={() => setActiveTab('student_attendance')} /></div>
+         <div className="min-w-0 order-first sm:order-none"><KPICard title={language === 'id' ? 'Check-In Tutor' : 'Tutor Check-In'} value={tutorCheckInToday} subtext={language === 'id' ? `dari ${totalTutors} tutor` : `of ${totalTutors} tutors`} icon={CheckSquare} colorClass="bg-teal-500" onClick={() => setActiveTab('tutor_attendance')} /></div>
+         <div className="min-w-0"><KPICard title={language === 'id' ? 'Jurnal (Bulan)' : 'Journals (Mo)'} value={currentJournals} icon={BookOpen} colorClass="bg-yellow-500" onClick={() => setActiveTab('journals')} /></div>
+         <div className="min-w-0"><KPICard title={language === 'id' ? 'Gaji Dibayar' : 'Paid Payroll'} value={paidPayrollCount} icon={FileText} colorClass="bg-rose-500" onClick={() => setActiveTab('payroll')} /></div>
+         <div className="min-w-0 order-first sm:order-none"><KPICard title={language === 'id' ? 'Menunggu Bayar' : 'Pending Payments'} value={Math.max(0, totalStudents - fullyPaidStudentsCount)} subtext={language === 'id' ? 'Siswa bulan ini' : 'Students this month'} icon={AlertCircle} colorClass={totalStudents - fullyPaidStudentsCount > 0 ? "bg-orange-500" : "bg-emerald-500"} onClick={() => setActiveTab('payments')} /></div>
+         <div className="min-w-0"><KPICard title={language === 'id' ? 'Materi/Tugas' : 'Materials'} value={(db.materials || []).length} subtext={language === 'id' ? 'Total diposting' : 'Total posted'} icon={Database} colorClass="bg-cyan-500" onClick={() => setActiveTab('materials')} /></div>
       </div>
 
       {/* Total Revenue Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
-         <Card className="bg-gradient-to-br from-amber-500/10 to-[#151B26] border-amber-500/20 active:scale-95 transition-transform cursor-pointer p-5 sm:p-6" onClick={() => setActiveTab('payments')}>
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-6 ecg-stagger">
+         <Card className="col-span-2 md:col-span-1 bg-gradient-to-br from-amber-500/10 to-transparent border-amber-500/20 active:scale-95 transition-transform cursor-pointer !p-4 sm:!p-6" onClick={() => setActiveTab('payments')}>
            <div className="flex items-center gap-4">
-              <div className="p-3 sm:p-4 bg-amber-500/20 rounded-xl shrink-0"><DollarSign size={24} className="text-amber-400"/></div>
+              <div className="p-2.5 sm:p-4 bg-amber-500/20 rounded-xl shrink-0"><DollarSign size={24} className="text-amber-400"/></div>
               <div className="min-w-0 flex-1">
                  <p className="text-xs sm:text-sm text-gray-400 font-medium truncate">{language === 'id' ? 'Pendapatan Tertunda' : 'Outstanding Revenue'}</p>
                  <h3 className="text-lg sm:text-2xl font-bold text-white break-words leading-tight">Rp {totalOutstandingRevenueAmount.toLocaleString('id-ID')}</h3>
-                 <p className="text-xs text-amber-500/80 font-medium mt-0.5 truncate">{language === 'id' ? 'Target - Terkumpul' : 'Expected - Collected'}</p>
+                 <p className="text-xs text-amber-500/90 font-medium mt-0.5 leading-snug">{language === 'id' ? 'Target' : 'Target'} Rp {formatRpShort(expectedRevenueAmount)} · {language === 'id' ? 'Terkumpul' : 'Collected'} Rp {formatRpShort(totalRevenueAmount)}</p>
               </div>
            </div>
          </Card>
-         <Card className="bg-gradient-to-br from-blue-500/10 to-[#151B26] border-blue-500/20 active:scale-95 transition-transform cursor-pointer p-5 sm:p-6" onClick={() => setActiveTab('payments')}>
-           <div className="flex items-center gap-4">
-              <div className="p-3 sm:p-4 bg-blue-500/20 rounded-xl shrink-0"><CheckCircle2 size={24} className="text-blue-400"/></div>
+         <Card className="bg-gradient-to-br from-blue-500/10 to-transparent border-blue-500/20 active:scale-95 transition-transform cursor-pointer !p-3.5 sm:!p-6" onClick={() => setActiveTab('payments')}>
+           <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:gap-4">
+              <div className="p-2.5 sm:p-4 bg-blue-500/20 rounded-xl shrink-0"><CheckCircle2 size={24} className="text-blue-400"/></div>
               <div className="min-w-0 flex-1">
                  <p className="text-xs sm:text-sm text-gray-400 font-medium truncate">{language === 'id' ? 'Siswa Lunas' : 'Fully Paid Students'}</p>
                  <h3 className="text-lg sm:text-2xl font-bold text-white break-words leading-tight">{fullyPaidStudentsCount} {language === 'id' ? 'Siswa' : 'Students'}</h3>
               </div>
            </div>
          </Card>
-         <Card className="bg-gradient-to-br from-purple-500/10 to-[#151B26] border-purple-500/20 p-5 sm:p-6">
-           <div className="flex items-center gap-4">
-              <div className="p-3 sm:p-4 bg-purple-500/20 rounded-xl shrink-0"><Activity size={24} className="text-purple-400"/></div>
+         <Card className="bg-gradient-to-br from-purple-500/10 to-transparent border-purple-500/20 !p-3.5 sm:!p-6">
+           <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:gap-4">
+              <ProgressRing percent={expectedRevenueAmount > 0 ? Math.round((totalRevenueAmount / expectedRevenueAmount) * 100) : 0} size={56} stroke={6} className="text-violet-300"><Activity size={20} /></ProgressRing>
               <div className="min-w-0 flex-1">
                  <p className="text-xs sm:text-sm text-gray-400 font-medium truncate">{language === 'id' ? 'Progres Penagihan' : 'Collection Progress'}</p>
                  <h3 className="text-lg sm:text-2xl font-bold text-white break-words leading-tight">{expectedRevenueAmount > 0 ? Math.round((totalRevenueAmount / expectedRevenueAmount) * 100) : 0}{language === 'id' ? '% Terkumpul' : '% Collected'}</h3>
@@ -2334,24 +2590,46 @@ const AdminDashboard = ({ db, setDb, user, setActiveTab, today, isCloudConnected
       </div>
 
       {/* Revenue by Session Table & Big Card */}
-      <Card className="p-0 overflow-hidden border-[#00D4FF]/20 shadow-lg">
-         <div className="p-4 sm:p-5 bg-[#0A0E17] border-b border-gray-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-            <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2"><BarChart3 size={20} className="text-[#00D4FF]" /> {language === 'id' ? 'Pendapatan Sesi' : 'Revenue by Session'} <span className="text-xs text-gray-400 ml-1 sm:ml-2 font-medium">({MONTHS[Number(currentMonth)-1]} {currentYear})</span></h3>
+      <Card className="p-0 overflow-hidden border-white/[0.07]">
+         <div className="p-4 sm:p-5 bg-black/20 border-b border-white/[0.06] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+            <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2"><BarChart3 size={20} className="text-[#00D4FF] shrink-0" /> <span className="min-w-0">{language === 'id' ? 'Pendapatan Sesi' : 'Revenue by Session'} <span className="block sm:inline text-xs text-gray-400 sm:ml-2 font-medium">({MONTHS[Number(currentMonth)-1]} {currentYear})</span></span></h3>
          </div>
-         <div className="w-full overflow-x-auto custom-scrollbar">
+         {/* Mobile: kartu per sesi (tanpa geser horizontal) */}
+         <div className="md:hidden divide-y divide-white/[0.06]">
+           {sessionRevenueData.map(row => {
+             const pct = row.students > 0 ? Math.min(100, Math.round((row.collected / row.students) * 100)) : 0;
+             return (
+               <div key={row.session} className="p-4">
+                 <div className="flex items-start justify-between gap-3">
+                   <p className="font-bold text-white text-sm leading-snug">{row.session}</p>
+                   <p className="font-bold text-[#00D4FF] text-sm shrink-0 tabular-nums">Rp {row.revenue.toLocaleString('id-ID')}</p>
+                 </div>
+                 <div className="mt-2 h-1.5 rounded-full bg-white/[0.06] overflow-hidden" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+                   <div className="h-full rounded-full bg-emerald-400" style={{ width: `${pct}%` }}></div>
+                 </div>
+                 <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                   <span className="text-gray-400">{row.students} {language === 'id' ? 'siswa' : 'students'}</span>
+                   <span className="text-emerald-400 font-semibold">{row.collected} {language === 'id' ? 'lunas' : 'paid'}</span>
+                   <span className="text-rose-400 font-semibold">{row.outstanding} {language === 'id' ? 'belum bayar' : 'unpaid'}</span>
+                 </div>
+               </div>
+             );
+           })}
+         </div>
+         <div className="hidden md:block w-full overflow-x-auto custom-scrollbar">
            <table className="w-full text-left text-sm min-w-[600px] whitespace-nowrap">
-             <thead className="bg-[#0B0F19] border-b border-gray-800 text-gray-400 uppercase tracking-wider text-xs font-semibold">
+             <thead className="bg-black/20 border-b border-white/[0.06] text-gray-400 uppercase tracking-wider text-xs font-semibold">
                <tr><th className="p-3 sm:p-4 text-center w-12 text-gray-400">No.</th><th className="p-3 sm:p-4">{language === 'id' ? 'Sesi' : 'Session'}</th><th className="p-3 sm:p-4 text-center">{language === 'id' ? 'Siswa' : 'Students'}</th><th className="p-3 sm:p-4 text-center">{language === 'id' ? 'Terkumpul (Lunas)' : 'Collected (Paid)'}</th><th className="p-3 sm:p-4 text-center">{language === 'id' ? 'Tertunda' : 'Outstanding'}</th><th className="p-3 sm:p-4 text-right">{language === 'id' ? 'Pendapatan' : 'Revenue'}</th></tr>
              </thead>
              <tbody className="divide-y divide-gray-800">
                {sessionRevenueData.map((row, idx) => (
-                  <tr key={row.session} className="hover:bg-[#0A0E17] transition-colors">
+                  <tr key={row.session} className="hover:bg-white/[0.06] transition-colors">
                     <td className="p-3 sm:p-4 text-center text-gray-500 font-medium">{idx + 1}</td>
                     <td className="p-3 sm:p-4 font-bold text-white text-xs sm:text-sm">{row.session}</td>
                     <td className="p-3 sm:p-4 text-center text-gray-300">{row.students}</td>
                     <td className="p-3 sm:p-4 text-center text-emerald-400 font-bold">{row.collected}</td>
                     <td className="p-3 sm:p-4 text-center text-rose-400 font-bold">{row.outstanding}</td>
-                    <td className="p-3 sm:p-4 text-right font-black text-[#00D4FF] text-sm sm:text-base">Rp {row.revenue.toLocaleString()}</td>
+                    <td className="p-3 sm:p-4 text-right font-bold text-[#00D4FF] text-sm sm:text-base">Rp {row.revenue.toLocaleString('id-ID')}</td>
                   </tr>
                ))}
              </tbody>
@@ -2359,42 +2637,42 @@ const AdminDashboard = ({ db, setDb, user, setActiveTab, today, isCloudConnected
          </div>
          <div className="bg-gradient-to-r from-[#0A3D91] to-[#051126] p-5 sm:p-8 flex flex-col sm:flex-row justify-between items-center sm:items-center border-t border-[#00D4FF]/30 gap-3 sm:gap-0">
             <div className="text-center sm:text-left w-full sm:w-auto">
-               <p className="text-[#00D4FF] font-black tracking-widest uppercase text-xs sm:text-sm md:text-base drop-shadow-md">{language === 'id' ? 'TOTAL PENDAPATAN SEMUA SESI' : 'TOTAL REVENUE ALL SESSIONS'}</p>
+               <p className="text-[#00D4FF] font-semibold tracking-wide text-xs sm:text-sm md:text-base drop-shadow-md">{language === 'id' ? 'TOTAL PENDAPATAN SEMUA SESI' : 'TOTAL REVENUE ALL SESSIONS'}</p>
                <p className="text-blue-200/60 text-xs mt-1 font-medium">{language === 'id' ? 'Akumulasi dari tagihan lunas bulan ini' : 'Accumulated from paid invoices this month'}</p>
             </div>
-            <div className="text-2xl sm:text-4xl md:text-5xl font-black text-white tracking-tight drop-shadow-lg text-center sm:text-right w-full sm:w-auto break-words">
-               Rp {totalRevenueAmount.toLocaleString()}
+            <div className="text-2xl sm:text-4xl md:text-5xl font-bold text-white tracking-tight drop-shadow-lg text-center sm:text-right w-full sm:w-auto break-words">
+               Rp {totalRevenueAmount.toLocaleString('id-ID')}
             </div>
          </div>
       </Card>
 
       {/* 2 Columns: Announcements & Calendar */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6 w-full">
-         <Card className="border-t-4 border-t-yellow-400 shadow-lg p-0 overflow-hidden flex flex-col">
-            <div className="flex justify-between items-center p-4 sm:p-5 border-b border-gray-800 bg-[#151B26]">
+         <Card className="border-yellow-400/20 bg-gradient-to-b from-yellow-400/[0.07] to-transparent p-0 overflow-hidden flex flex-col">
+            <div className="flex justify-between items-center p-4 sm:p-5 border-b border-white/[0.06]">
                <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2"><Bell size={18} className="text-yellow-400"/> {language === 'id' ? 'Pengumuman Terbaru' : 'Recent Announcements'}</h3>
                <Button variant="ghost" className="text-xs py-2 px-3 min-h-[36px]" onClick={() => setActiveTab('announcements')}>{language === 'id' ? 'Lihat Semua' : 'View All'}</Button>
             </div>
-            <div className="p-4 sm:p-5 space-y-3 sm:space-y-4 bg-[#151B26]">
+            <div className="p-4 sm:p-5 space-y-3 sm:space-y-4">
                {db.announcements.slice(-3).reverse().map(a => (
-                  <div key={a.id} className="p-3 sm:p-4 bg-[#0B0F19] rounded-xl border border-gray-800 hover:border-gray-700 transition-colors">
+                  <div key={a.id} className="p-3 sm:p-4 bg-black/20 rounded-xl border border-white/[0.06] hover:border-white/10 transition-colors">
                      <h4 className="font-bold text-[#00D4FF] text-sm sm:text-base mb-1">{a.title}</h4>
                      <p className="text-xs text-gray-500 mb-1.5 sm:mb-2 font-medium">{a.date}</p>
                      <p className="text-xs sm:text-sm text-gray-300 line-clamp-2">{a.content}</p>
                   </div>
                ))}
-               {db.announcements.length === 0 && <p className="text-xs sm:text-sm text-gray-500 text-center py-4">{language === 'id' ? 'Tidak ada pengumuman.' : 'No announcements.'}</p>}
+               {db.announcements.length === 0 && <EmptyState compact emoji="📢" title={language === 'id' ? 'Belum ada pengumuman' : 'No announcements yet'} hint={language === 'id' ? 'Pengumuman terbaru akan muncul di sini.' : 'New announcements will show up here.'} />}
             </div>
          </Card>
 
-         <Card className="border-t-4 border-t-emerald-400 shadow-lg p-0 overflow-hidden flex flex-col">
-            <div className="flex justify-between items-center p-4 sm:p-5 border-b border-gray-800 bg-[#151B26]">
+         <Card className="border-emerald-400/20 bg-gradient-to-b from-emerald-400/[0.07] to-transparent p-0 overflow-hidden flex flex-col">
+            <div className="flex justify-between items-center p-4 sm:p-5 border-b border-white/[0.06]">
                <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2"><CalendarIcon size={18} className="text-emerald-400"/> {language === 'id' ? 'Kalender Mendatang' : 'Upcoming Calendar'}</h3>
                <Button variant="ghost" className="text-xs py-2 px-3 min-h-[36px]" onClick={() => setActiveTab('calendar')}>{language === 'id' ? 'Kalender Lengkap' : 'Full Calendar'}</Button>
             </div>
-            <div className="p-4 sm:p-5 space-y-3 bg-[#151B26]">
+            <div className="p-4 sm:p-5 space-y-3">
                {upcomingCalendar.map(c => (
-                  <div key={c.id} className="flex justify-between items-center p-3 sm:p-4 bg-[#0B0F19] rounded-xl border border-gray-800 border-l-4 border-l-emerald-500 hover:bg-[#0A0E17] transition-colors gap-3">
+                  <div key={c.id} className="flex justify-between items-center p-3 sm:p-4 bg-black/20 rounded-xl border border-white/[0.06] border-l-[3px] border-l-emerald-400/70 hover:bg-white/[0.06] transition-colors gap-3">
                      <div className="flex-1 min-w-0">
                         <p className="font-bold text-white text-sm sm:text-base truncate">{c.sessionGroup || c.name}</p>
                         <p className="text-xs text-blue-400 font-medium truncate mt-0.5">{c.tutor}</p>
@@ -2406,30 +2684,45 @@ const AdminDashboard = ({ db, setDb, user, setActiveTab, today, isCloudConnected
                      </div>
                   </div>
                ))}
-               {upcomingCalendar.length === 0 && <p className="text-xs sm:text-sm text-gray-500 text-center py-4">{language === 'id' ? 'Tidak ada jadwal mendatang.' : 'No upcoming events scheduled.'}</p>}
+               {upcomingCalendar.length === 0 && <EmptyState compact emoji="🗓️" title={language === 'id' ? 'Belum ada jadwal' : 'Nothing scheduled'} hint={language === 'id' ? 'Agenda berikutnya akan tampil di sini.' : 'Upcoming events will show up here.'} actionLabel={language === 'id' ? 'Buka Kalender' : 'Open Calendar'} onAction={() => setActiveTab('calendar')} />}
             </div>
          </Card>
       </div>
 
       {/* NEW: GLOBAL LEADERBOARD SECTION (ADMIN ONLY) */}
-      <Card className="p-0 overflow-hidden border-t-4 border-t-yellow-400 shadow-lg mt-4 sm:mt-6">
-         <div className="p-4 sm:p-5 bg-[#0A0E17] border-b border-gray-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+      <Card className="p-0 overflow-hidden border-yellow-400/20 bg-gradient-to-b from-yellow-400/[0.07] to-transparent mt-4 sm:mt-6">
+         <div className="p-4 sm:p-5 bg-black/20 border-b border-white/[0.06] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2"><Trophy size={20} className="text-yellow-400" /> {language === 'id' ? 'Peringkat Siswa Global' : 'Global Student Leaderboard'}</h3>
             <select
               value={leaderboardFilter}
               onChange={(e) => setLeaderboardFilter(e.target.value)}
-              className="bg-[#0B0F19] border border-gray-700 text-gray-300 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:border-yellow-400 appearance-none cursor-pointer w-full sm:w-auto"
+              className="bg-black/20 border border-white/10 text-gray-300 rounded-lg px-3 py-2.5 sm:py-1.5 text-sm sm:text-xs min-h-[44px] sm:min-h-0 focus:outline-none focus:border-yellow-400 appearance-none cursor-pointer w-full sm:w-auto"
               style={{ backgroundImage: 'url("data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22292.4%22%20height%3D%22292.4%22%3E%3Cpath%20fill%3D%22%2394A3B8%22%20d%3D%22M287%2069.4a17.6%2017.6%200%200%200-13-5.4H18.4c-5%200-9.3%201.8-12.9%205.4A17.6%2017.6%200%200%200%200%2082.2c0%205%201.8%209.3%205.4%2012.9l128%20127.9c3.6%203.6%207.8%205.4%2012.8%205.4s9.2-1.8%2012.8-5.4L287%2095c3.5-3.5%205.4-7.8%205.4-12.8%200-5-1.9-9.2-5.5-12.8z%22%2F%3E%3C%2Fsvg%3E")', backgroundRepeat: 'no-repeat', backgroundPosition: 'right 0.5rem top 50%', backgroundSize: '0.65rem auto', paddingRight: '2rem' }}
             >
-              <option value="All">{language === 'id' ? 'All Sessions' : 'All Sessions'}</option>
+              <option value="All">{language === 'id' ? 'Semua Sesi' : 'All Sessions'}</option>
               {SESSIONS.map(session => (
                 <option key={session} value={session}>{session}</option>
               ))}
             </select>
          </div>
-         <div className="w-full overflow-x-auto custom-scrollbar max-h-[400px]">
+         <LeaderboardMobileList
+            rows={adminLeaderboardRows}
+            language={language}
+            showSession
+            expModalStudent={expModalStudent}
+            setExpModalStudent={setExpModalStudent}
+            expInput={expInput}
+            setExpInput={setExpInput}
+            onSaveExp={(stu: any, val: number) => {
+              setDb(prev => ({ ...prev, students: prev.students.map(x => x.id === stu.id ? { ...x, bonusExp: (Number(x.bonusExp) || 0) + val, updatedAt: getLocalTimestamp() } : x) }));
+              showToast(language === 'id' ? `Berhasil menyesuaikan ${val} EXP untuk ${stu.name}` : `Successfully adjusted ${val} EXP for ${stu.name}`);
+              setExpModalStudent(null);
+              setExpInput('');
+            }}
+         />
+         <div className="hidden md:block w-full overflow-x-auto custom-scrollbar max-h-[400px]">
             <table className="w-full text-left text-sm min-w-[600px] whitespace-nowrap">
-               <thead className="bg-[#0B0F19] border-b border-gray-800 text-gray-400 uppercase tracking-wider text-xs font-semibold sticky top-0 z-10">
+               <thead className="bg-black/20 border-b border-white/[0.06] text-gray-400 uppercase tracking-wider text-xs font-semibold sticky top-0 z-10">
                   <tr><th className="p-3 sm:p-4 text-center w-12 text-gray-400">No.</th><th className="p-3 sm:p-4 text-center">{language === 'id' ? 'Status Peringkat' : 'Rank Status'}</th><th className="p-3 sm:p-4">{language === 'id' ? 'Nama Siswa' : 'Student Name'}</th><th className="p-3 sm:p-4 text-center">{language === 'id' ? 'Sesi' : 'Session'}</th><th className="p-3 sm:p-4 text-center">{language === 'id' ? 'Tingkat/Level' : 'Tier/Level'}</th><th className="p-3 sm:p-4 text-right">{language === 'id' ? 'Total EXP' : 'Total EXP'}</th><th className="p-3 sm:p-4 text-center">{language === 'id' ? 'Aksi' : 'Action'}</th></tr>
                </thead>
                <tbody className="divide-y divide-gray-800">
@@ -2442,7 +2735,7 @@ const AdminDashboard = ({ db, setDb, user, setActiveTab, today, isCloudConnected
                        const badge = getLeaderboardBadge(idx);
                        const BadgeIcon = badge.icon;
                        return (
-                         <tr key={s.id} className="hover:bg-[#0A0E17] transition-colors">
+                         <tr key={s.id} className="hover:bg-white/[0.06] transition-colors">
                             <td className="p-3 sm:p-4 text-center text-gray-500 font-medium">{idx + 1}</td>
                             <td className="p-3 sm:p-4 text-center">
                                <div className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg border border-white/5 shadow-sm min-w-[120px] ${badge.bg} ${badge.color}`}>
@@ -2452,9 +2745,9 @@ const AdminDashboard = ({ db, setDb, user, setActiveTab, today, isCloudConnected
                             </td>
                             <td className="p-3 sm:p-4 font-bold text-white"><div className="flex items-center">{s.name} <NewBadge isNew={s.enrollmentStatus} billingStartMonth={s.billingStartMonth || null} /> <span className="text-xs text-gray-500 font-normal ml-1">({s.class})</span></div></td>
                             <td className="p-3 sm:p-4 text-center text-gray-300 text-xs">{getStudentSession(s)}</td>
-                            <td className="p-3 sm:p-4 text-center"><span className={`px-3 py-1 rounded-full text-[11px] font-semibold uppercase tracking-widest border ${lvl.bg} ${lvl.border} ${lvl.textCol}`}>{lvl.title}</span></td>
+                            <td className="p-3 sm:p-4 text-center"><span className={`px-3 py-1 rounded-full text-[11px] font-semibold uppercase tracking-wider border ${lvl.bg} ${lvl.border} ${lvl.textCol}`}>{lvl.title}</span></td>
                             <td className="p-3 sm:p-4 text-right">
-                               <div className="font-black text-[#00D4FF]">{s.exp.toLocaleString()} <span className="text-[11px] text-gray-500 font-bold">EXP</span></div>
+                               <div className="font-bold text-[#00D4FF]">{s.exp.toLocaleString()} <span className="text-[11px] text-gray-500 font-bold">EXP</span></div>
                                {expModalStudent?.id === s.id && (
                                   <div className="text-[11px] text-yellow-500/80 font-bold mt-0.5">{language === 'id' ? 'Bonus Saat Ini:' : 'Current Bonus:'} {s.bonusExp || 0}</div>
                                )}
@@ -2476,7 +2769,7 @@ const AdminDashboard = ({ db, setDb, user, setActiveTab, today, isCloudConnected
                                            }
                                         }}
                                         placeholder="+/-" 
-                                        className="w-14 sm:w-16 bg-[#0B0F19] border border-yellow-500/50 text-white rounded px-2 py-1 text-xs focus:outline-none focus:border-yellow-400 text-center" 
+                                        className="w-14 sm:w-16 bg-black/20 border border-yellow-500/50 text-white rounded px-2 py-1 text-xs focus:outline-none focus:border-yellow-400 text-center" 
                                         autoFocus 
                                      />
                                      <button type="button" onClick={() => {
@@ -2575,12 +2868,17 @@ const TutorDashboard = ({ db, setDb, user, setActiveTab, today, isCloudConnected
      return { session, pct };
   });
 
+  const tutorLeaderboardRows = activeStudents
+    .filter(s => mySessions.includes(getStudentSession(s)))
+    .map(s => ({ ...s, exp: calculateStudentEXP(s.id, db) }))
+    .sort((a, b) => b.exp - a.exp);
+
   return (
     <div className="space-y-4 sm:space-y-6 animation-fade-in w-full max-w-full overflow-hidden font-sans">
       <GreetingCard userName={user?.name} isCloudConnected={isCloudConnected} language={language} />
 
       {/* First Row 4 Stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 ecg-stagger">
          <KPICard title={language === 'id' ? 'Siswa Saya' : 'My Students'} value={myStudents} subtext={language === 'id' ? 'Total ditugaskan' : 'Total assigned to you'} icon={Users} colorClass="bg-blue-500" onClick={() => setActiveTab('students')} />
          <KPICard title={language === 'id' ? 'Kelas Hari Ini' : "Today's Classes"} value={todayClassesCount} subtext={language === 'id' ? 'Jadwal hari ini' : 'Scheduled today'} icon={CalendarIcon} colorClass="bg-purple-500" onClick={() => setActiveTab('calendar')} />
          <KPICard title={language === 'id' ? 'Status Absen' : 'Check-in Status'} value={checkInText} subtext={language === 'id' ? 'Kehadiran harian' : 'Daily attendance'} icon={CheckSquare} colorClass={hasCheckedIn ? "bg-emerald-500" : "bg-rose-500"} onClick={() => setActiveTab('tutor_attendance')} />
@@ -2588,8 +2886,8 @@ const TutorDashboard = ({ db, setDb, user, setActiveTab, today, isCloudConnected
       </div>
 
       {/* Second Row 4 Stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
-         <KPICard title={language === 'id' ? 'Tingkat Kehadiran' : 'Attendance Rate'} value={`${attendanceRate}%`} subtext={language === 'id' ? 'Rata-rata sesi' : 'Session average'} icon={BarChart3} colorClass="bg-teal-500" onClick={() => setActiveTab('student_attendance')} />
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 ecg-stagger">
+         <KPICard title={language === 'id' ? 'Tingkat Kehadiran' : 'Attendance Rate'} value={`${attendanceRate}%`} subtext={language === 'id' ? 'Rata-rata sesi' : 'Session average'} icon={BarChart3} colorClass="bg-teal-500" progress={attendanceRate} onClick={() => setActiveTab('student_attendance')} />
          <KPICard title={language === 'id' ? 'Penilaian Tertunda' : 'Assessments Pending'} value={assessmentsPending} subtext={language === 'id' ? 'Sisa bulan ini' : 'Monthly remaining'} icon={FileText} colorClass={assessmentsPending === 0 ? "bg-emerald-500" : "bg-rose-500"} onClick={() => setActiveTab('assessments')} />
          <KPICard title={language === 'id' ? 'Jam Mengajar' : 'Teaching Hours'} value={`${teachingHours}h`} subtext={language === 'id' ? 'Bulan ini' : 'This month'} icon={Clock} colorClass="bg-indigo-500" />
          <KPICard title={language === 'id' ? 'Kelas Selesai' : 'Classes Completed'} value={classesCompletedMonth} subtext={language === 'id' ? 'Bulan ini' : 'This month'} icon={GraduationCap} colorClass="bg-blue-500" />
@@ -2597,14 +2895,14 @@ const TutorDashboard = ({ db, setDb, user, setActiveTab, today, isCloudConnected
 
       {/* 2 Columns: Today's Schedule & Tutor Tasks */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6 w-full">
-         <Card className="border-t-4 border-t-[#00D4FF] shadow-lg p-0 overflow-hidden flex flex-col">
-            <div className="flex justify-between items-center p-4 sm:p-5 border-b border-gray-800 bg-[#151B26]">
+         <Card className="border-cyan-400/20 bg-gradient-to-b from-cyan-400/[0.06] to-transparent p-0 overflow-hidden flex flex-col">
+            <div className="flex justify-between items-center p-4 sm:p-5 border-b border-white/[0.06]">
                <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2"><CalendarIcon size={18} className="text-[#00D4FF]"/> {language === 'id' ? 'Jadwal Berikutnya' : 'Next Schedule'}</h3>
                <Button variant="ghost" className="text-xs py-2 px-3 min-h-[36px]" onClick={() => setActiveTab('calendar')}>{language === 'id' ? 'Kalender Penuh' : 'Full Calendar'}</Button>
             </div>
-            <div className="p-4 sm:p-5 space-y-3 bg-[#151B26] flex-1">
+            <div className="p-4 sm:p-5 space-y-3 flex-1">
                {myUpcomingClasses.map(c => (
-                  <div key={c.id} className="flex justify-between items-center p-3 sm:p-4 bg-[#0B0F19] rounded-xl border border-gray-800 border-l-4 border-l-[#00D4FF] hover:bg-[#0A0E17] transition-colors gap-3">
+                  <div key={c.id} className="flex justify-between items-center p-3 sm:p-4 bg-black/20 rounded-xl border border-white/[0.06] border-l-[3px] border-l-cyan-400/70 hover:bg-white/[0.06] transition-colors gap-3">
                      <div className="flex-1 min-w-0">
                         <p className="font-bold text-white text-sm sm:text-base truncate">{c.sessionGroup || c.name}</p>
                         <div className="flex items-center flex-wrap gap-2 mt-1 sm:mt-1.5 text-xs">
@@ -2618,30 +2916,30 @@ const TutorDashboard = ({ db, setDb, user, setActiveTab, today, isCloudConnected
                      </div>
                   </div>
                ))}
-               {myUpcomingClasses.length === 0 && <p className="text-xs sm:text-sm text-gray-500 text-center py-4">{language === 'id' ? 'Tidak ada jadwal kelas mendatang.' : 'No upcoming classes scheduled.'}</p>}
+               {myUpcomingClasses.length === 0 && <EmptyState compact emoji="🗓️" title={language === 'id' ? 'Belum ada jadwal' : 'Nothing scheduled'} hint={language === 'id' ? 'Agenda berikutnya akan tampil di sini.' : 'Upcoming events will show up here.'} actionLabel={language === 'id' ? 'Buka Kalender' : 'Open Calendar'} onAction={() => setActiveTab('calendar')} />}
             </div>
          </Card>
 
-         <Card className="border-t-4 border-t-purple-500 shadow-lg p-0 overflow-hidden flex flex-col">
-            <div className="flex justify-between items-center p-4 sm:p-5 border-b border-gray-800 bg-[#151B26]">
+         <Card className="border-violet-400/20 bg-gradient-to-b from-violet-400/[0.07] to-transparent p-0 overflow-hidden flex flex-col">
+            <div className="flex justify-between items-center p-4 sm:p-5 border-b border-white/[0.06]">
                <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2"><CheckCircle2 size={18} className="text-purple-400"/> {language === 'id' ? 'Tugas Tutor' : 'Tutor Tasks'}</h3>
             </div>
-            <div className="p-4 sm:p-5 space-y-4 bg-[#151B26] flex-1 flex flex-col justify-center">
-               <Button onClick={() => setActiveTab('journals')} className="w-full justify-start py-4 text-left border border-gray-700 bg-[#0B0F19] hover:bg-[#1A2234] hover:border-purple-500/50 transition-all text-white shadow-md rounded-xl" variant="secondary">
+            <div className="p-4 sm:p-5 space-y-4 flex-1 flex flex-col justify-center">
+               <Button onClick={() => setActiveTab('journals')} className="w-full justify-start py-4 text-left border border-white/10 bg-black/20 hover:bg-white/[0.06] hover:border-purple-500/50 transition-all text-white shadow-md rounded-xl" variant="secondary">
                  <BookOpen size={20} className="text-purple-400 mr-2" />
                  <div className="flex flex-col items-start">
                    <span className="font-bold">{language === 'id' ? 'Isi Jurnal Belajar' : 'Fill Learning Journal'}</span>
                    <span className="text-xs text-gray-400 font-normal mt-0.5">{language === 'id' ? 'Catat materi hari ini' : "Record today's teaching materials"}</span>
                  </div>
                </Button>
-               <Button onClick={() => setActiveTab('student_attendance')} className="w-full justify-start py-4 text-left border border-gray-700 bg-[#0B0F19] hover:bg-[#1A2234] hover:border-teal-500/50 transition-all text-white shadow-md rounded-xl" variant="secondary">
+               <Button onClick={() => setActiveTab('student_attendance')} className="w-full justify-start py-4 text-left border border-white/10 bg-black/20 hover:bg-white/[0.06] hover:border-teal-500/50 transition-all text-white shadow-md rounded-xl" variant="secondary">
                  <UserCheck size={20} className="text-teal-400 mr-2" />
                  <div className="flex flex-col items-start">
                    <span className="font-bold">{language === 'id' ? 'Isi Kehadiran' : 'Complete Attendance'}</span>
                    <span className="text-xs text-gray-400 font-normal mt-0.5">{language === 'id' ? 'Fields markedi kehadiran siswa' : "Mark students' presence"}</span>
                  </div>
                </Button>
-               <Button onClick={() => setActiveTab('assessments')} className="w-full justify-start py-4 text-left border border-gray-700 bg-[#0B0F19] hover:bg-[#1A2234] hover:border-rose-500/50 transition-all text-white shadow-md rounded-xl" variant="secondary">
+               <Button onClick={() => setActiveTab('assessments')} className="w-full justify-start py-4 text-left border border-white/10 bg-black/20 hover:bg-white/[0.06] hover:border-rose-500/50 transition-all text-white shadow-md rounded-xl" variant="secondary">
                  <FileText size={20} className="text-rose-400 mr-2" />
                  <div className="flex flex-col items-start">
                    <span className="font-bold">{language === 'id' ? 'Kirim Penilaian' : 'Submit Assessment'}</span>
@@ -2654,12 +2952,12 @@ const TutorDashboard = ({ db, setDb, user, setActiveTab, today, isCloudConnected
 
       {/* Bottom Section: Class Progress & Announcements */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6 w-full">
-         <Card className="border-t-4 border-t-emerald-400 shadow-lg p-0 overflow-hidden flex flex-col">
-            <div className="flex justify-between items-center p-4 sm:p-5 border-b border-gray-800 bg-[#151B26]">
+         <Card className="border-emerald-400/20 bg-gradient-to-b from-emerald-400/[0.07] to-transparent p-0 overflow-hidden flex flex-col">
+            <div className="flex justify-between items-center p-4 sm:p-5 border-b border-white/[0.06]">
                <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2"><BarChart3 size={18} className="text-emerald-400"/> {language === 'id' ? 'Progres Kelas' : 'Class Progress'}</h3>
                <span className="text-xs text-gray-400">{language === 'id' ? 'Penilaian selesai' : 'Assessments completed'}</span>
             </div>
-            <div className="p-4 sm:p-6 space-y-6 bg-[#151B26] flex-1">
+            <div className="p-4 sm:p-6 space-y-6 flex-1">
                {classProgressData.map((cls, idx) => {
                  const colors = ['bg-blue-500', 'bg-purple-500', 'bg-emerald-500', 'bg-amber-500', 'bg-rose-500'];
                  const color = colors[idx % colors.length];
@@ -2667,7 +2965,7 @@ const TutorDashboard = ({ db, setDb, user, setActiveTab, today, isCloudConnected
                    <div key={cls.session}>
                       <div className="flex justify-between items-end mb-2">
                          <span className="text-gray-300 font-semibold text-sm">{cls.session.replace(' Session', '')}</span>
-                         <span className="text-white font-black text-sm leading-none">{cls.pct}%</span>
+                         <span className="text-white font-bold text-sm leading-none">{cls.pct}%</span>
                       </div>
                       <div className="w-full bg-gray-800/80 rounded-full h-2.5 overflow-hidden shadow-inner">
                          <div className={`h-full rounded-full transition-all duration-1000 ${color}`} style={{ width: `${cls.pct}%` }}></div>
@@ -2678,33 +2976,48 @@ const TutorDashboard = ({ db, setDb, user, setActiveTab, today, isCloudConnected
             </div>
          </Card>
 
-         <Card className="border-t-4 border-t-yellow-400 shadow-lg p-0 overflow-hidden flex flex-col">
-            <div className="flex justify-between items-center p-4 sm:p-5 border-b border-gray-800 bg-[#151B26]">
+         <Card className="border-yellow-400/20 bg-gradient-to-b from-yellow-400/[0.07] to-transparent p-0 overflow-hidden flex flex-col">
+            <div className="flex justify-between items-center p-4 sm:p-5 border-b border-white/[0.06]">
                <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2"><Bell size={18} className="text-yellow-400"/> {language === 'id' ? 'Pengumuman Terbaru' : 'Recent Announcements'}</h3>
                <Button variant="ghost" className="text-xs py-2 px-3 min-h-[36px]" onClick={() => setActiveTab('announcements')}>{language === 'id' ? 'Lihat Semua' : 'View All'}</Button>
             </div>
-            <div className="p-4 sm:p-5 space-y-3 sm:space-y-4 bg-[#151B26] flex-1 overflow-y-auto max-h-[300px] custom-scrollbar">
+            <div className="p-4 sm:p-5 space-y-3 sm:space-y-4 flex-1 overflow-y-auto max-h-[300px] custom-scrollbar">
                {db.announcements.slice(-3).reverse().map(a => (
-                  <div key={a.id} className="p-3 sm:p-4 bg-[#0B0F19] rounded-xl border border-gray-800 hover:border-gray-700 transition-colors">
+                  <div key={a.id} className="p-3 sm:p-4 bg-black/20 rounded-xl border border-white/[0.06] hover:border-white/10 transition-colors">
                      <h4 className="font-bold text-[#00D4FF] text-sm sm:text-base mb-1">{a.title}</h4>
                      <p className="text-xs text-gray-500 mb-1.5 sm:mb-2 font-medium">{a.date}</p>
                      <p className="text-xs sm:text-sm text-gray-300 line-clamp-2">{a.content}</p>
                   </div>
                ))}
-               {db.announcements.length === 0 && <p className="text-xs sm:text-sm text-gray-500 text-center py-4">{language === 'id' ? 'Tidak ada pengumuman.' : 'No announcements.'}</p>}
+               {db.announcements.length === 0 && <EmptyState compact emoji="📢" title={language === 'id' ? 'Belum ada pengumuman' : 'No announcements yet'} hint={language === 'id' ? 'Pengumuman terbaru akan muncul di sini.' : 'New announcements will show up here.'} />}
             </div>
          </Card>
       </div>
 
       {/* NEW: CLASS LEADERBOARD SECTION (TUTOR ONLY) */}
-      <Card className="p-0 overflow-hidden border-t-4 border-t-yellow-400 shadow-lg mt-4 sm:mt-6">
-         <div className="p-4 sm:p-5 bg-[#0A0E17] border-b border-gray-800 flex justify-between items-center">
+      <Card className="p-0 overflow-hidden border-yellow-400/20 bg-gradient-to-b from-yellow-400/[0.07] to-transparent mt-4 sm:mt-6">
+         <div className="p-4 sm:p-5 bg-black/20 border-b border-white/[0.06] flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2">
             <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2"><Trophy size={20} className="text-yellow-400" /> {language === 'id' ? 'Peringkat Kelas' : 'Class Leaderboard'}</h3>
-            <div className="flex flex-wrap gap-1">{mySessions.map(s => <span key={s} className="text-xs text-gray-400 bg-gray-800 px-3 py-1 rounded-full border border-gray-700">{s}</span>)}</div>
+            <div className="flex flex-wrap gap-1">{mySessions.map(s => <span key={s} className="text-xs text-gray-400 bg-gray-800 px-3 py-1 rounded-full border border-white/10">{s}</span>)}</div>
          </div>
-         <div className="w-full overflow-x-auto custom-scrollbar max-h-[350px]">
+         <LeaderboardMobileList
+            rows={tutorLeaderboardRows}
+            language={language}
+            showSession={mySessions.length > 1}
+            expModalStudent={expModalStudent}
+            setExpModalStudent={setExpModalStudent}
+            expInput={expInput}
+            setExpInput={setExpInput}
+            onSaveExp={(stu: any, val: number) => {
+              setDb(prev => ({ ...prev, students: prev.students.map(x => x.id === stu.id ? { ...x, bonusExp: (Number(x.bonusExp) || 0) + val, updatedAt: getLocalTimestamp() } : x) }));
+              showToast(language === 'id' ? `Berhasil menyesuaikan ${val} EXP untuk ${stu.name}` : `Successfully adjusted ${val} EXP for ${stu.name}`);
+              setExpModalStudent(null);
+              setExpInput('');
+            }}
+         />
+         <div className="hidden md:block w-full overflow-x-auto custom-scrollbar max-h-[350px]">
             <table className="w-full text-left text-sm min-w-[500px] whitespace-nowrap">
-               <thead className="bg-[#0B0F19] border-b border-gray-800 text-gray-400 uppercase tracking-wider text-xs font-semibold sticky top-0 z-10">
+               <thead className="bg-black/20 border-b border-white/[0.06] text-gray-400 uppercase tracking-wider text-xs font-semibold sticky top-0 z-10">
                   <tr><th className="p-3 sm:p-4 text-center w-12 text-gray-400">No.</th><th className="p-3 sm:p-4 text-center">{language === 'id' ? 'Status Peringkat' : 'Rank Status'}</th><th className="p-3 sm:p-4">{language === 'id' ? 'Nama Siswa' : 'Student Name'}</th><th className="p-3 sm:p-4 text-center">{language === 'id' ? 'Tingkat/Level' : 'Tier/Level'}</th><th className="p-3 sm:p-4 text-right">{language === 'id' ? 'Total EXP' : 'Total EXP'}</th><th className="p-3 sm:p-4 text-center">{language === 'id' ? 'Aksi' : 'Action'}</th></tr>
                </thead>
                <tbody className="divide-y divide-gray-800">
@@ -2716,7 +3029,7 @@ const TutorDashboard = ({ db, setDb, user, setActiveTab, today, isCloudConnected
                        const badge = getLeaderboardBadge(idx);
                        const BadgeIcon = badge.icon;
                        return (
-                         <tr key={s.id} className="hover:bg-[#0A0E17] transition-colors">
+                         <tr key={s.id} className="hover:bg-white/[0.06] transition-colors">
                             <td className="p-3 sm:p-4 text-center text-gray-500 font-medium">{idx + 1}</td>
                             <td className="p-3 sm:p-4 text-center">
                                <div className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg border border-white/5 shadow-sm min-w-[120px] ${badge.bg} ${badge.color}`}>
@@ -2725,9 +3038,9 @@ const TutorDashboard = ({ db, setDb, user, setActiveTab, today, isCloudConnected
                                </div>
                             </td>
                             <td className="p-3 sm:p-4 font-bold text-white"><div className="flex items-center">{s.name} <NewBadge isNew={s.enrollmentStatus} billingStartMonth={s.billingStartMonth || null} /> <span className="text-xs text-gray-500 font-normal ml-1">({s.class})</span></div></td>
-                            <td className="p-3 sm:p-4 text-center"><span className={`px-3 py-1 rounded-full text-[11px] font-semibold uppercase tracking-widest border ${lvl.bg} ${lvl.border} ${lvl.textCol}`}>{lvl.title}</span></td>
+                            <td className="p-3 sm:p-4 text-center"><span className={`px-3 py-1 rounded-full text-[11px] font-semibold uppercase tracking-wider border ${lvl.bg} ${lvl.border} ${lvl.textCol}`}>{lvl.title}</span></td>
                             <td className="p-3 sm:p-4 text-right">
-                               <div className="font-black text-[#00D4FF]">{s.exp.toLocaleString()} <span className="text-[11px] text-gray-500 font-bold">EXP</span></div>
+                               <div className="font-bold text-[#00D4FF]">{s.exp.toLocaleString()} <span className="text-[11px] text-gray-500 font-bold">EXP</span></div>
                                {expModalStudent?.id === s.id && (
                                   <div className="text-[11px] text-yellow-500/80 font-bold mt-0.5">{language === 'id' ? 'Bonus Saat Ini:' : 'Current Bonus:'} {s.bonusExp || 0}</div>
                                )}
@@ -2749,7 +3062,7 @@ const TutorDashboard = ({ db, setDb, user, setActiveTab, today, isCloudConnected
                                            }
                                         }}
                                         placeholder="+/-" 
-                                        className="w-14 sm:w-16 bg-[#0B0F19] border border-yellow-500/50 text-white rounded px-2 py-1 text-xs focus:outline-none focus:border-yellow-400 text-center" 
+                                        className="w-14 sm:w-16 bg-black/20 border border-yellow-500/50 text-white rounded px-2 py-1 text-xs focus:outline-none focus:border-yellow-400 text-center" 
                                         autoFocus 
                                      />
                                      <button type="button" onClick={() => {
@@ -3049,7 +3362,32 @@ const normalizeData = (data) => {
 
 // KOMPONEN BARU: Indikator Auto-Save Real-time
 // Status: 'saving' (lokal instan) | 'syncing' (mengirim ke cloud) | 'saved' | 'error'
-const CloudAutoSaveIndicator = ({ status, language, lastSyncedAt = null, lastSavedLabel = null, onRetry = null }: { status: string, language: string, lastSyncedAt?: string | null, lastSavedLabel?: string | null, onRetry?: (() => void) | null }) => {
+const CloudAutoSaveIndicator = ({ status, language, lastSyncedAt = null, lastSavedLabel = null, onRetry = null, compact = false }: { status: string, language: string, lastSyncedAt?: string | null, lastSavedLabel?: string | null, onRetry?: (() => void) | null, compact?: boolean }) => {
+  // Mode ringkas (header mobile): hanya ikon kecil agar tidak menutupi judul halaman.
+  // Keterangan lengkap tersedia lewat tooltip/aria-label.
+  if (compact) {
+    if (status === 'saving') {
+      return <div className="w-8 h-8 flex items-center justify-center rounded-full text-blue-400" aria-label={language === 'id' ? 'Tersimpan lokal' : 'Saved locally'}><Database size={16} className="animate-pulse" /></div>;
+    }
+    if (status === 'syncing') {
+      return <div className="w-8 h-8 flex items-center justify-center rounded-full text-yellow-400" aria-label={language === 'id' ? 'Mengirim ke cloud' : 'Sending to cloud'}><RefreshCw size={16} className="animate-spin" /></div>;
+    }
+    if (status === 'saved') {
+      const label = lastSyncedAt
+        ? (language === 'id' ? `Tersimpan ${lastSyncedAt}` : `Saved ${lastSyncedAt}`)
+        : (language === 'id' ? 'Tersimpan di Cloud' : 'Saved to Cloud');
+      return <div className="w-8 h-8 flex items-center justify-center rounded-full text-emerald-400" title={label} aria-label={label}><Cloud size={18} /></div>;
+    }
+    if (status === 'error') {
+      return (
+        <button type="button" onClick={onRetry || undefined} className="min-h-[44px] px-2 flex items-center gap-1 text-red-400 text-xs font-bold active:scale-95" aria-label={language === 'id' ? 'Gagal simpan, coba lagi' : 'Sync error, retry'}>
+          <CloudOff size={18} />
+          <span>{language === 'id' ? 'Coba Lagi' : 'Retry'}</span>
+        </button>
+      );
+    }
+    return null;
+  }
   if (status === 'saving') {
     return (
       <div className="flex items-center gap-2 bg-[#0A0E17]/95 backdrop-blur-md border border-blue-500/40 px-3.5 py-1.5 rounded-full text-blue-400 text-xs font-bold shadow-[0_0_15px_rgba(59,130,246,0.2)] animation-fade-in pointer-events-auto">
@@ -5179,6 +5517,7 @@ function MainApp() {
       }
       const element = document.getElementById(elementId);
       if (!element) throw new Error('Element not found: ' + elementId);
+      if (document.fonts && document.fonts.ready) await document.fonts.ready;
 
       // FIX TUMPANG TINDIH: Clone elemen ke container bersih di luar modal
       // agar html2canvas tidak terpengaruh oleh fixed/overflow-y-auto parent
@@ -5241,6 +5580,7 @@ function MainApp() {
       }
       const element = document.getElementById(elementId);
       if (!element) throw new Error('Element not found: ' + elementId);
+      if (document.fonts && document.fonts.ready) await document.fonts.ready;
 
       // FIX TUMPANG TINDIH: Clone ke container bersih (sama seperti downloadPNG)
       const elW = element.scrollWidth || element.offsetWidth || 640;
@@ -5626,7 +5966,7 @@ function MainApp() {
   };
 
   return (
-    <div className="flex h-screen bg-[#0B0F19] text-[#F3F4F6] font-['Poppins',sans-serif] overflow-hidden selection:bg-[#00D4FF] selection:text-[#0B0F19] print:bg-white print:block print:h-auto print:overflow-visible print:text-black">
+    <div className="flex h-screen ecg-ambient bg-[#0B0F19] text-[#F3F4F6] font-['Plus_Jakarta_Sans',sans-serif] overflow-hidden selection:bg-[#00D4FF] selection:text-[#0B0F19] print:bg-white print:block print:h-auto print:overflow-visible print:text-black">
       <Toaster
         position="top-right"
         toastOptions={{
@@ -5672,7 +6012,7 @@ function MainApp() {
         <div className="p-6 flex items-center justify-between">
           <div>
             <img src={LOGO_URL} alt="Logo" className="h-10 w-auto mb-2 opacity-90 drop-shadow-[0_0_8px_rgba(0,212,255,0.3)]" />
-            <h1 className="text-xl font-bold text-[#00D4FF] leading-tight">ECG Academic<br />Suite</h1>
+            <h1 className="font-display text-xl font-bold ecg-accent-text leading-tight">ECG Academic<br />Suite</h1>
           </div>
           <button onClick={() => setSidebarOpen(false)} className="md:hidden text-gray-400 hover:text-white"><X size={24} /></button>
         </div>
@@ -5747,12 +6087,15 @@ function MainApp() {
                   navigateTo(nav.id);
                   if (window.innerWidth < 768) setSidebarOpen(false);
                 }}
-                className={`w-full flex items-center justify-between px-4 py-3 rounded-lg transition-all ${
+                className={`relative w-full flex items-center justify-between px-4 py-3 rounded-xl transition-all duration-300 ${
                   activeTab === nav.id
-                    ? 'bg-[#00D4FF]/10 text-[#00D4FF] border-l-4 border-[#00D4FF] shadow-[inset_0_0_20px_rgba(0,212,255,0.08)] font-semibold'
-                    : 'text-gray-400 hover:bg-[#151B26] hover:text-white border-l-4 border-transparent'
+                    ? 'bg-gradient-to-r from-[#00D4FF]/15 to-transparent text-white font-semibold shadow-[0_0_0_1px_rgba(0,212,255,0.25),0_4px_20px_rgba(0,212,255,0.12)]'
+                    : 'text-gray-400 hover:bg-[#151B26] hover:text-white'
                 }`}
               >
+                {activeTab === nav.id && (
+                  <span className="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-[3px] rounded-full bg-[#00D4FF] shadow-[0_0_10px_rgba(0,212,255,0.7)]" aria-hidden="true" />
+                )}
                 <div className="flex items-center gap-3">
                   <nav.icon size={20} className={activeTab === nav.id ? 'text-[#00D4FF]' : ''} />
                   <span className="font-medium text-sm">{getNavLabel(nav.label)}</span>
@@ -5860,7 +6203,7 @@ function MainApp() {
 
       {/* pt-16 = kompensasi mobile sticky header h-16 (64px); md:pt-12 untuk desktop */}
       {/* pb-20 md:pb-0 = kompensasi bottom nav student di mobile */}
-      <main className={`flex-1 overflow-y-auto p-4 md:p-8 pt-16 md:pt-12 relative custom-scrollbar print:bg-white print:p-0 print:pt-0 print:overflow-visible print:block ${currentUser?.role === 'student' ? 'pb-20 md:pb-0' : ''}`}>
+      <main className={`flex-1 overflow-y-auto p-4 md:p-8 pt-16 md:pt-12 relative custom-scrollbar print:bg-white print:p-0 print:pt-0 print:overflow-visible print:block pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-0 print:pb-0`}>
           
           {/* DESKTOP CLOUD AUTO-SAVE INDICATOR */}
           <div className="hidden md:flex absolute top-6 right-8 z-50 print:hidden pointer-events-none">
@@ -5909,7 +6252,7 @@ function MainApp() {
              
              {/* KANAN: Sync Indicator & Refresh Button */}
              <div className="flex items-center gap-2">
-                <CloudAutoSaveIndicator status={syncStatus} language={language} lastSyncedAt={lastSyncedAt} lastSavedLabel={lastSavedLabel} onRetry={refreshBeforeEdit} />
+                <CloudAutoSaveIndicator status={syncStatus} language={language} lastSyncedAt={lastSyncedAt} lastSavedLabel={lastSavedLabel} onRetry={refreshBeforeEdit} compact />
                 <button onClick={refreshBeforeEdit} className="p-2 text-blue-400 hover:text-blue-300 transition-colors min-h-[44px]" title="Sync Data">
                    <RefreshCw size={20} />
                 </button>
@@ -5935,40 +6278,75 @@ function MainApp() {
           </div>
         </main>
 
-        {/* BOTTOM NAVIGATION — student role only, mobile only */}
-        {currentUser?.role === 'student' && (
-          <nav
-            className="fixed bottom-0 left-0 right-0 z-30 md:hidden print:hidden bg-[#0A0E17]/95 backdrop-blur-xl border-t border-gray-800/80 shadow-[0_-4px_24px_rgba(0,0,0,0.4)]"
-            style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
-          >
-            <div className="flex items-stretch justify-around h-16">
-              {[
-                { id: 'dashboard',    icon: LayoutDashboard, labelEn: 'Home',      labelId: 'Beranda'  },
-                { id: 'calendar',     icon: CalendarIcon,    labelEn: 'Calendar',  labelId: 'Jadwal'   },
-                { id: 'my_materials', icon: LinkIcon,        labelEn: 'Materials', labelId: 'Materi'   },
-                { id: 'my_quests',    icon: Trophy,          labelEn: 'Quests',    labelId: 'Misi'     },
-                { id: 'account_settings', icon: User,        labelEn: 'Profile',   labelId: 'Profil'   },
-              ].map(({ id, icon: NavIcon, labelEn, labelId }) => {
-                const isActive = activeTab === id;
-                return (
-                  <button
-                    key={id}
-                    onClick={() => navigateTo(id)}
-                    className={`flex flex-col items-center justify-center flex-1 gap-0.5 min-h-[56px] select-none active:scale-95 transition-transform ${
-                      isActive ? 'text-[#00D4FF]' : 'text-gray-500'
-                    }`}
-                  >
-                    <NavIcon size={22} className={isActive ? 'drop-shadow-[0_0_6px_rgba(0,212,255,0.6)]' : ''} />
-                    <span className={`text-[10px] font-bold tracking-wide ${isActive ? 'text-[#00D4FF]' : 'text-gray-500'}`}>
-                      {language === 'id' ? labelId : labelEn}
-                    </span>
-                    {isActive && <span className="absolute bottom-0 w-6 h-0.5 bg-[#00D4FF] rounded-full" />}
-                  </button>
-                );
-              })}
-            </div>
-          </nav>
-        )}
+        {/* BOTTOM NAVIGATION — semua role, hanya mobile */}
+        {['student', 'tutor', 'admin'].includes(currentUser?.role) && (() => {
+          const NAV_ITEMS = currentUser.role === 'student' ? [
+            { id: 'dashboard',        icon: LayoutDashboard, labelEn: 'Home',       labelId: 'Beranda' },
+            { id: 'calendar',         icon: CalendarIcon,    labelEn: 'Calendar',   labelId: 'Jadwal'  },
+            { id: 'my_materials',     icon: LinkIcon,        labelEn: 'Materials',  labelId: 'Materi'  },
+            { id: 'my_quests',        icon: Trophy,          labelEn: 'Quests',     labelId: 'Misi'    },
+            { id: 'account_settings', icon: User,            labelEn: 'Profile',    labelId: 'Profil'  },
+          ] : currentUser.role === 'tutor' ? [
+            { id: 'dashboard',          icon: LayoutDashboard, labelEn: 'Home',       labelId: 'Beranda'   },
+            { id: 'tutor_attendance',   icon: Activity,        labelEn: 'Check-In',   labelId: 'Absen'     },
+            { id: 'student_attendance', icon: UserCheck,       labelEn: 'Attendance', labelId: 'Kehadiran' },
+            { id: 'journals',           icon: BookOpen,        labelEn: 'Journals',   labelId: 'Jurnal'    },
+            { id: 'more',               icon: Menu,            labelEn: 'Menu',       labelId: 'Menu'      },
+          ] : [
+            { id: 'dashboard', icon: LayoutDashboard, labelEn: 'Home',     labelId: 'Beranda' },
+            { id: 'students',  icon: Users,           labelEn: 'Students', labelId: 'Siswa'   },
+            { id: 'payments',  icon: DollarSign,      labelEn: 'Payments', labelId: 'Bayar'   },
+            { id: 'calendar',  icon: CalendarIcon,    labelEn: 'Calendar', labelId: 'Jadwal'  },
+            { id: 'more',      icon: Menu,            labelEn: 'Menu',     labelId: 'Menu'    },
+          ];
+
+          // Sama seperti sidebar: konfirmasi dulu bila ada data absensi yang belum disimpan
+          const goTo = (id: string) => {
+            if (id === 'more') { setSidebarOpen(true); return; }
+            if (moduleDirtyRef.current && id !== activeTab) {
+              requestConfirm(
+                language === 'id' ? 'Data Belum Tersimpan' : 'Unsaved Changes',
+                language === 'id'
+                  ? 'Ada data absensi yang belum disimpan. Yakin ingin meninggalkan halaman ini? Perubahan akan hilang.'
+                  : 'You have unsaved attendance data. Leave this page? Unsaved changes will be lost.',
+                () => { moduleDirtyRef.current = false; navigateTo(id); }
+              );
+              return;
+            }
+            navigateTo(id);
+          };
+
+          return (
+            <nav
+              className="fixed bottom-0 left-0 right-0 z-30 md:hidden print:hidden bg-[#0A0E17]/90 backdrop-blur-xl border-t border-white/[0.06] shadow-[0_-8px_32px_rgba(0,0,0,0.35)]"
+              style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+            >
+              <div className="flex items-stretch justify-around h-16 px-1">
+                {NAV_ITEMS.map(({ id, icon: NavIcon, labelEn, labelId }) => {
+                  const isActive = id !== 'more' && activeTab === id;
+                  const hasBadge = id !== 'more' && (badgeCounts[id] || 0) > 0;
+                  return (
+                    <button
+                      key={id}
+                      onClick={() => goTo(id)}
+                      aria-label={language === 'id' ? labelId : labelEn}
+                      aria-current={isActive ? 'page' : undefined}
+                      className="relative flex flex-col items-center justify-center flex-1 gap-0.5 min-h-[56px] select-none active:scale-95 transition-transform"
+                    >
+                      <span className={`relative flex items-center justify-center w-14 h-7 rounded-full transition-all duration-300 ${isActive ? 'bg-cyan-400/15 text-[#00D4FF] shadow-[0_0_14px_rgba(0,212,255,0.35)]' : 'text-gray-500'}`}>
+                        <NavIcon size={20} />
+                        {hasBadge && <span className="absolute top-0.5 right-3 w-2 h-2 rounded-full bg-rose-400 ring-2 ring-[#0A0E17]"></span>}
+                      </span>
+                      <span className={`text-[10px] font-semibold tracking-wide ${isActive ? 'text-[#00D4FF]' : 'text-gray-500'}`}>
+                        {language === 'id' ? labelId : labelEn}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </nav>
+          );
+        })()}
       </div>
   );
 }
@@ -7237,11 +7615,11 @@ function TutorAttendanceModule({ db, setDb, user, showToast, softDelete, generat
         <div className="p-4 sm:p-5 bg-[#0A0E17] border-b border-gray-800 flex flex-col sm:flex-row justify-between items-center gap-3 flex-wrap">
            <h3 className="font-semibold text-white w-full sm:w-auto">{user.role === 'admin' ? 'All Tutors History' : 'My Check-In History'}</h3>
            <div className="flex gap-2 w-full sm:w-auto">
-             <select className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-[#00D4FF] flex-1 sm:flex-none" value={filterMonth} onChange={e => setFilterMonth(e.target.value === 'All' ? 'All' : Number(e.target.value))}>
+             <select className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-[#00D4FF] flex-1 sm:flex-none min-h-[44px] sm:min-h-0" value={filterMonth} onChange={e => setFilterMonth(e.target.value === 'All' ? 'All' : Number(e.target.value))}>
                <option value="All">All Months</option>
                {MONTHS.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
              </select>
-             <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF]" value={filterYear} onChange={e => setFilterYear(Number(e.target.value))} />
+             <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF] min-h-[44px] sm:min-h-0" value={filterYear} onChange={e => setFilterYear(Number(e.target.value))} />
            </div>
         </div>
         
@@ -9609,7 +9987,7 @@ function BillingRecapModule({ db, setDb, showToast, language = 'en', downloadPNG
           {/* Invoice card — 100% inline styles for reliable html2canvas PNG export */}
           <div id="billing-invoice-print" style={{
             width: '100%', maxWidth: '640px', margin: '0 auto', background: '#ffffff',
-            boxShadow: '0 20px 60px rgba(0,0,0,0.15)', fontFamily: 'Arial, sans-serif',
+            boxShadow: '0 20px 60px rgba(0,0,0,0.15)', fontFamily: "'Plus Jakarta Sans', Arial, sans-serif", fontVariantNumeric: 'tabular-nums',
             position: 'relative', zIndex: 10, marginBottom: '48px',
           }}>
 
@@ -9622,7 +10000,7 @@ function BillingRecapModule({ db, setDb, showToast, language = 'en', downloadPNG
                 <div style={{ fontSize: '26px', fontWeight: '900', letterSpacing: '-0.5px', lineHeight: 1 }}>
                   PAYMENT INVOICE
                 </div>
-                <div style={{ fontSize: '12px', color: '#bfdbfe', marginTop: '6px', fontFamily: 'monospace' }}>
+                <div style={{ fontSize: '12px', color: '#bfdbfe', marginTop: '6px', fontFamily: "'JetBrains Mono', monospace" }}>
                   INV-{invoiceModal.student.id}-{new Date().toISOString().slice(0,10).replace(/-/g,'')}
                 </div>
               </div>
@@ -10390,7 +10768,7 @@ function HistoryReportsModule({ db, setDb, showToast, handlePrint, user, handleS
 
     const handleDownloadPDF = () => {
       // Print-based PDF: filename otomatis, layout selalu desktop (juga di HP).
-      // html2canvas tidak dipakai karena merusak font web (Inter) dan letter-spacing.
+      // html2canvas tidak dipakai karena merusak font web (Plus Jakarta Sans) dan letter-spacing.
       const safeName = (student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_');
       const periodStr = `${reportPickerYear}-${String(reportPickerMonth).padStart(2, '0')}`;
       printReportDesktopLayout(`${safeName}_report_${periodStr}`);
@@ -13077,11 +13455,11 @@ function CalendarModule({ db, setDb, generateId, user, showToast, softDelete }) 
            {/* Filter Row */}
            <div className="p-4 bg-[#0A0E17] border-b border-gray-800 flex flex-col md:flex-row justify-between items-center gap-4">
                <div className="flex gap-2 w-full md:w-auto">
-                   <select className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-[#00D4FF] flex-1 sm:flex-none" value={filterMonth} onChange={e => setFilterMonth(e.target.value === 'All' ? 'All' : Number(e.target.value))}>
+                   <select className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-[#00D4FF] flex-1 sm:flex-none min-h-[44px] sm:min-h-0" value={filterMonth} onChange={e => setFilterMonth(e.target.value === 'All' ? 'All' : Number(e.target.value))}>
                       <option value="All">All Months</option>
                       {MONTHS.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
                    </select>
-                   <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF]" value={filterYear} onChange={e => setFilterYear(Number(e.target.value))} />
+                   <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF] min-h-[44px] sm:min-h-0" value={filterYear} onChange={e => setFilterYear(Number(e.target.value))} />
                </div>
                {user.role === 'student' ? (
                   <div className="flex items-center gap-2 px-4 py-2 bg-[#00D4FF]/10 border border-[#00D4FF]/30 rounded-lg text-sm text-[#00D4FF] font-medium w-full md:w-auto">
@@ -13663,14 +14041,14 @@ function SettingsModule({ db, setDb, generateId, user, showToast, requestConfirm
               <button
                 onClick={() => {
                   const w = window.open('', '_blank');
-                  w.document.write(`<!DOCTYPE html><html><head><title>Login Credentials - ${credentialCard.name}</title><style>
-                    body{font-family:Arial,sans-serif;background:#fff;color:#111;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
+                  w.document.write(`<!DOCTYPE html><html><head><title>Login Credentials - ${credentialCard.name}</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet"><style>
+                    body{font-family:'Plus Jakarta Sans',Arial,sans-serif;background:#fff;color:#111;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
                     .card{border:2px solid #00D4FF;border-radius:16px;padding:32px 40px;max-width:400px;width:100%;box-shadow:0 4px 24px rgba(0,212,255,0.15)}
                     h2{color:#00D4FF;margin:0 0 4px;font-size:18px}
                     .sub{color:#666;font-size:13px;margin:0 0 24px}
                     .field{background:#f5f5f5;border-radius:10px;padding:12px 16px;margin-bottom:12px}
                     .label{font-size:11px;color:#999;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px}
-                    .value{font-family:monospace;font-size:20px;font-weight:700;color:#111;letter-spacing:.08em}
+                    .value{font-family:'JetBrains Mono',monospace;font-size:20px;font-weight:700;color:#111;letter-spacing:.08em}
                     .note{background:#fffbe6;border:1px solid #f59e0b;border-radius:8px;padding:10px 14px;font-size:12px;color:#92400e;margin-top:16px}
                     .divider{border:none;border-top:1px solid #eee;margin:20px 0}
                     .logo{font-size:13px;color:#999;text-align:center;margin-top:20px}
@@ -13684,7 +14062,7 @@ function SettingsModule({ db, setDb, generateId, user, showToast, requestConfirm
                     <hr class="divider"/>
                     <div class="logo">ECG Academic Suite</div>
                   </div>
-                  <script>window.onload=()=>window.print()</script>
+                  <script>window.onload=()=>{(document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve()).then(()=>setTimeout(()=>window.print(),150))}</script>
                   </body></html>`);
                   w.document.close();
                 }}
@@ -14036,14 +14414,27 @@ function StudentReadOnlyAttendanceModule({ db, user, language = 'en' }) {
       <Card className="p-0 flex flex-col">
         <div className="p-4 sm:p-5 bg-[#0A0E17] border-b border-gray-800 flex flex-wrap gap-3 justify-between items-center">
            <div className="flex gap-2 w-full sm:w-auto">
-              <select className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-[#00D4FF] flex-1 sm:flex-none" value={filterMonth} onChange={e => setFilterMonth(e.target.value === 'All' ? 'All' : Number(e.target.value))}>
+              <select className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-[#00D4FF] flex-1 sm:flex-none min-h-[44px] sm:min-h-0" value={filterMonth} onChange={e => setFilterMonth(e.target.value === 'All' ? 'All' : Number(e.target.value))}>
                 <option value="All">{language === 'id' ? 'Semua Bulan' : 'All Months'}</option>
                 {MONTHS.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
               </select>
-              <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF]" value={filterYear} onChange={e => setFilterYear(Number(e.target.value))} />
+              <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF] min-h-[44px] sm:min-h-0" value={filterYear} onChange={e => setFilterYear(Number(e.target.value))} />
            </div>
         </div>
-        <div className="overflow-x-auto">
+        {/* Mobile: daftar kartu (tanpa geser horizontal) */}
+        <ul className="md:hidden divide-y divide-gray-800">
+          {myAtt.length > 0 ? myAtt.map((a, index) => (
+            <li key={a.id} className="flex items-center gap-3 px-4 py-3">
+              <span className="inline-flex items-center justify-center w-8 h-8 shrink-0 rounded-full bg-[#00D4FF]/10 border border-[#00D4FF]/20 text-[11px] font-black text-[#00D4FF]">{String(index + 1).padStart(2, '0')}</span>
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold text-white text-sm tabular-nums">{a.date}</p>
+                <p className="text-xs text-gray-400 mt-0.5 leading-snug">{a.sessionGroup}</p>
+              </div>
+              <Badge status={a.status} />
+            </li>
+          )) : <li><EmptyState icon={UserCheck} title={language === 'id' ? 'Belum ada rekam kehadiran' : 'No attendance recorded yet'} description={language === 'id' ? 'Data kehadiran akan muncul di sini.' : 'Attendance records will appear here.'} /></li>}
+        </ul>
+        <div className="hidden md:block overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="bg-[#0B0F19] border-b border-gray-800 text-gray-400 uppercase tracking-wider text-[11px] font-bold">
             <tr><th className="p-4 text-center w-12 text-gray-400">No.</th><th className="p-4 text-center">{language === 'id' ? 'Tanggal' : 'Date'}</th><th className="p-4 text-center">{language === 'id' ? 'Sesi' : 'Session Group'}</th><th className="p-4 text-center">Status</th></tr>
@@ -14138,7 +14529,7 @@ function StudentReadOnlyJournalsModule({ db, user, language = 'en', downloadPNG,
             <option value="All">{language === 'id' ? 'Semua Bulan' : 'All Months'}</option>
             {MONTHS.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
           </select>
-          <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF]" value={filterYear} onChange={e => setFilterYear(Number(e.target.value))} />
+          <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF] min-h-[44px] sm:min-h-0" value={filterYear} onChange={e => setFilterYear(Number(e.target.value))} />
           {myJournals.length > 0 && (
             <div className="flex gap-2 w-full sm:w-auto mt-2 sm:mt-0">
               <Button onClick={handlePrintJournal} icon={Printer} className="flex-1 sm:flex-none">{language === 'id' ? 'Cetak PDF' : 'Print PDF'}</Button>
@@ -14360,14 +14751,36 @@ function StudentReadOnlyAssessmentModule({ db, user, language = 'en' }) {
       <Card className="p-0 flex flex-col">
         <div className="p-4 sm:p-5 bg-[#0A0E17] border-b border-gray-800 flex flex-wrap gap-3 justify-between items-center">
            <div className="flex gap-2 w-full sm:w-auto">
-              <select className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-[#00D4FF] flex-1 sm:flex-none" value={filterMonth} onChange={e => setFilterMonth(e.target.value === 'All' ? 'All' : Number(e.target.value))}>
+              <select className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-[#00D4FF] flex-1 sm:flex-none min-h-[44px] sm:min-h-0" value={filterMonth} onChange={e => setFilterMonth(e.target.value === 'All' ? 'All' : Number(e.target.value))}>
                 <option value="All">{language === 'id' ? 'Semua Bulan' : 'All Months'}</option>
                 {MONTHS.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
               </select>
-              <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF]" value={filterYear} onChange={e => setFilterYear(Number(e.target.value))} placeholder={language === 'id' ? "Tahun" : "Year"} />
+              <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF] min-h-[44px] sm:min-h-0" value={filterYear} onChange={e => setFilterYear(Number(e.target.value))} placeholder={language === 'id' ? "Tahun" : "Year"} />
            </div>
         </div>
-        <div className="overflow-x-auto">
+        {/* Mobile: daftar kartu (tanpa geser horizontal) */}
+        <ul className="md:hidden divide-y divide-gray-800">
+          {myAssessments.length > 0 ? myAssessments.map((a, index) => (
+            <li key={a.id} className="px-4 py-3">
+              <div className="flex items-center gap-3">
+                <span className="inline-flex items-center justify-center w-8 h-8 shrink-0 rounded-full bg-[#00D4FF]/10 border border-[#00D4FF]/20 text-[11px] font-black text-[#00D4FF]">{String(index + 1).padStart(2, '0')}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-white text-sm">{MONTHS[parseInt(a.month)-1]} {a.year}</p>
+                  <p className="text-xs text-gray-400 mt-0.5">{language === 'id' ? 'Rata-rata' : 'Average'}: <span className="font-bold text-[#00D4FF]">{a.average}</span></p>
+                </div>
+                <span className="text-2xl font-bold text-white shrink-0">{a.grade}</span>
+              </div>
+              {Object.keys(a.scores || {}).length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5 pl-11">
+                  {Object.entries(a.scores || {}).map(([sub, score]) => (
+                    <span key={sub} className="px-2 py-0.5 rounded-md bg-white/[0.04] border border-white/[0.06] text-[11px] text-gray-300">{`${sub}: ${score}`}</span>
+                  ))}
+                </div>
+              )}
+            </li>
+          )) : <li><EmptyState icon={Award} title={language === 'id' ? 'Belum ada penilaian' : 'No assessments recorded yet'} description={language === 'id' ? 'Data penilaian akan muncul di sini.' : 'Assessment records will appear here.'} /></li>}
+        </ul>
+        <div className="hidden md:block overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="bg-[#0B0F19] border-b border-gray-800 text-gray-400 uppercase tracking-wider text-[11px] font-bold">
             <tr>
@@ -14556,14 +14969,36 @@ function StudentReadOnlyPaymentModule({ db, user, downloadPNG, handleShareImage,
       <Card className="p-0 flex flex-col">
         <div className="p-4 sm:p-5 bg-[#0A0E17] border-b border-gray-800 flex flex-wrap gap-3 justify-between items-center">
            <div className="flex gap-2 w-full sm:w-auto">
-              <select className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-[#00D4FF] flex-1 sm:flex-none" value={filterMonth} onChange={e => setFilterMonth(e.target.value === 'All' ? 'All' : Number(e.target.value))}>
+              <select className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-[#00D4FF] flex-1 sm:flex-none min-h-[44px] sm:min-h-0" value={filterMonth} onChange={e => setFilterMonth(e.target.value === 'All' ? 'All' : Number(e.target.value))}>
                 <option value="All">{language === 'id' ? 'Semua Bulan' : 'All Months'}</option>
                 {MONTHS.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
               </select>
-              <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF]" value={filterYear} onChange={e => setFilterYear(Number(e.target.value))} placeholder={language === 'id' ? "Tahun" : "Year"} />
+              <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF] min-h-[44px] sm:min-h-0" value={filterYear} onChange={e => setFilterYear(Number(e.target.value))} placeholder={language === 'id' ? "Tahun" : "Year"} />
            </div>
         </div>
-        <div className="overflow-x-auto">
+        {/* Mobile: daftar kartu (tanpa geser horizontal) */}
+        <ul className="md:hidden divide-y divide-gray-800">
+          {myPayments.length > 0 ? myPayments.map((p, index) => (
+            <li key={p.id} className="px-4 py-3">
+              <div className="flex items-start gap-3">
+                <span className="inline-flex items-center justify-center w-8 h-8 shrink-0 rounded-full bg-[#00D4FF]/10 border border-[#00D4FF]/20 text-[11px] font-black text-[#00D4FF]">{String(index + 1).padStart(2, '0')}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-white text-sm">{MONTHS[parseInt(p.month)-1]} {p.year}</p>
+                  <p className="text-xs text-gray-400 mt-0.5">{p.date}</p>
+                  <p className="text-[11px] font-mono text-gray-500 mt-0.5 truncate">{p.id}</p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="font-bold text-green-400 text-sm tabular-nums">Rp {Number(p.amount).toLocaleString('id-ID')}</p>
+                  <div className="mt-1"><Badge status={p.status} /></div>
+                </div>
+              </div>
+              {p.status === 'Paid' && (
+                <Button variant="ghost" className="mt-2 w-full min-h-[44px] text-xs flex items-center justify-center gap-2" onClick={() => setSelectedInvoice(p)}><FileText size={14} /> {language === 'id' ? 'Unduh Kuitansi' : 'Download Receipt'}</Button>
+              )}
+            </li>
+          )) : <li><EmptyState icon={DollarSign} title={language === 'id' ? 'Tidak ada riwayat pembayaran' : 'No payment records found'} description={language === 'id' ? 'Riwayat pembayaran akan muncul di sini.' : 'Payment history will appear here.'} /></li>}
+        </ul>
+        <div className="hidden md:block overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="bg-[#0B0F19] border-b border-gray-800 text-gray-400 uppercase tracking-wider text-[11px] font-bold">
             <tr>
@@ -14698,7 +15133,7 @@ function StudentReadOnlyReportModule({ db, user, downloadPNG, handleShareImage, 
           <select className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-[#00D4FF]" value={reportMonth} onChange={e => setReportMonth(Number(e.target.value))}>
             {MONTHS.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
           </select>
-          <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF]" value={reportYear} onChange={e => setReportYear(Number(e.target.value))} />
+          <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF] min-h-[44px] sm:min-h-0" value={reportYear} onChange={e => setReportYear(Number(e.target.value))} />
           <div className="flex gap-2 w-full sm:w-auto mt-2 sm:mt-0">
              <Button onClick={handlePrintStudentReport} icon={Printer} className="flex-1 sm:flex-none">{language === 'id' ? 'Cetak PDF' : 'Print PDF'}</Button>
              <Button onClick={() => downloadPNG('report-print', `${(student?.name || 'student').replace(/[\s/\\?%*:|"<>-]/g, '_')}_report`)} variant="secondary" icon={Download} title="Download Image" className="px-3" />
@@ -16925,11 +17360,11 @@ function MaterialsModule({ db, setDb, generateId, showToast, softDelete, user })
          {/* Filter Row */}
          <div className="p-4 bg-[#0A0E17] border-b border-gray-800 flex flex-col md:flex-row justify-between items-center gap-3">
             <div className="flex gap-2 w-full md:w-auto">
-               <select className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-[#00D4FF] flex-1 sm:flex-none" value={filterMonth} onChange={e => setFilterMonth(e.target.value === 'All' ? 'All' : Number(e.target.value))}>
+               <select className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-[#00D4FF] flex-1 sm:flex-none min-h-[44px] sm:min-h-0" value={filterMonth} onChange={e => setFilterMonth(e.target.value === 'All' ? 'All' : Number(e.target.value))}>
                   <option value="All">All Months</option>
                   {MONTHS.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
                </select>
-               <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF]" value={filterYear} onChange={e => setFilterYear(Number(e.target.value))} />
+               <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF] min-h-[44px] sm:min-h-0" value={filterYear} onChange={e => setFilterYear(Number(e.target.value))} />
             </div>
             <select 
                className="w-full md:w-48 bg-[#151B26] border border-gray-700 rounded-lg px-4 py-2 text-sm text-white focus:outline-none focus:border-[#00D4FF]" 
@@ -17179,11 +17614,11 @@ function StudentMaterialsModule({ db, setDb, user, showToast, language = 'en' })
           <p className="text-sm text-gray-400">{language === 'id' ? 'Lihat materi, tonton video, dan kirim tugas/komentar Anda di bawah ini.' : 'View materials, watch videos, and submit your tasks/comments below.'}</p>
         </div>
         <div className="flex gap-2 w-full sm:w-auto">
-            <select className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-[#00D4FF] flex-1 sm:flex-none" value={filterMonth} onChange={e => setFilterMonth(e.target.value === 'All' ? 'All' : Number(e.target.value))}>
+            <select className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-[#00D4FF] flex-1 sm:flex-none min-h-[44px] sm:min-h-0" value={filterMonth} onChange={e => setFilterMonth(e.target.value === 'All' ? 'All' : Number(e.target.value))}>
               <option value="All">{language === 'id' ? 'Semua Bulan' : 'All Months'}</option>
               {MONTHS.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
             </select>
-            <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF]" value={filterYear} onChange={e => setFilterYear(Number(e.target.value))} />
+            <input type="number" className="bg-[#151B26] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white w-24 focus:border-[#00D4FF] min-h-[44px] sm:min-h-0" value={filterYear} onChange={e => setFilterYear(Number(e.target.value))} />
         </div>
       </div>
 
@@ -17329,9 +17764,28 @@ if (typeof document !== 'undefined' && !document.getElementById('ecg-styles')) {
   const style = document.createElement('style');
   style.id = 'ecg-styles';
   style.textContent = `
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
     
-    .font-sans { font-family: 'Inter', sans-serif; }
+    .font-sans { font-family: 'Plus Jakarta Sans', sans-serif; }
+    .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace !important; }
+    .font-display { font-family: 'Space Grotesk', 'Plus Jakarta Sans', sans-serif; letter-spacing: -0.01em; }
+    .ecg-ambient { background-image: radial-gradient(60% 50% at 15% 0%, rgba(34,211,238,0.09), transparent 70%), radial-gradient(50% 40% at 90% 8%, rgba(167,139,250,0.09), transparent 70%), radial-gradient(40% 35% at 50% 100%, rgba(16,185,129,0.045), transparent 70%); background-attachment: fixed; }
+    @media print { .ecg-ambient { background-image: none !important; } }
+    /* Fresh/wow micro-polish: pure visual utilities, no logic attached */
+    .ecg-lift { transition: transform 0.25s cubic-bezier(.22,1,.36,1), box-shadow 0.25s ease, border-color 0.25s ease; }
+    .ecg-lift:hover { transform: translateY(-2px); box-shadow: 0 10px 32px rgba(0,0,0,0.3), 0 0 0 1px rgba(0,212,255,0.12); }
+    @media (prefers-reduced-motion: reduce) { .ecg-lift:hover { transform: none; } }
+    .ecg-accent-text { background: linear-gradient(90deg, #00D4FF, #8B9CFF 60%, #A78BFA); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    @keyframes ecgRise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    .ecg-stagger > * { animation: ecgRise .45s cubic-bezier(.22,1,.36,1) backwards; }
+    .ecg-stagger > *:nth-child(1) { animation-delay: .03s; } .ecg-stagger > *:nth-child(2) { animation-delay: .08s; }
+    .ecg-stagger > *:nth-child(3) { animation-delay: .13s; } .ecg-stagger > *:nth-child(4) { animation-delay: .18s; }
+    .ecg-stagger > *:nth-child(5) { animation-delay: .23s; } .ecg-stagger > *:nth-child(6) { animation-delay: .28s; }
+    .ecg-stagger > *:nth-child(7) { animation-delay: .33s; } .ecg-stagger > *:nth-child(n+8) { animation-delay: .38s; }
+    .ecg-shimmer { position: relative; overflow: hidden; }
+    .ecg-shimmer::after { content: ''; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgba(255,255,255,0.07), transparent); animation: ecgShimmer 1.4s infinite; }
+    @keyframes ecgShimmer { 100% { transform: translateX(100%); } }
+    @media (prefers-reduced-motion: reduce) { .ecg-stagger > *, .ecg-shimmer::after { animation: none !important; } }
     
     .custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
     .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
@@ -17344,6 +17798,8 @@ if (typeof document !== 'undefined' && !document.getElementById('ecg-styles')) {
     @keyframes scaleIn { from { opacity: 0; transform: scale(0.5); } to { opacity: 1; transform: scale(1); } }
     .receipt-pop { animation: scaleIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
     
+    .ecg-print-chart-img { display: none; }
+
     @media print {
       /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
          PAGE SETUP
@@ -17499,6 +17955,15 @@ if (typeof document !== 'undefined' && !document.getElementById('ecg-styles')) {
       #report-print .chart-legend { display: flex !important; }
       /* Chart section */
       #report-print .chart-grow { flex: none !important; }
+      /* Grafik dicetak sebagai gambar ukuran tetap (lihat injectPrintChartImages) */
+      #report-print .chart-grow canvas { display: none !important; }
+      #report-print .chart-grow .ecg-print-chart-img {
+        display: block !important;
+        width: 100% !important;
+        height: auto !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
       #report-print .chart-grow canvas {
         max-height: 110px !important;
         -webkit-print-color-adjust: exact !important;
